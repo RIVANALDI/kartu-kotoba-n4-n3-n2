@@ -13,16 +13,24 @@ Progres memakai Leitner box 0 sampai 6 dengan interval jatuh tempo
 - Hafal naik 2 box.
 - Kata benar-benar hafal hanya bila box minimal 5.
 
-## Tanpa akun, progres lokal
+## Progres lokal dan akun email
 
-Versi ini tidak memakai akun dan tidak ada login. Progres hafalan, kata
+Tanpa masuk pun aplikasi bisa dipakai penuh. Progres hafalan, kata
 sulit, kata buatan sendiri, hari belajar, streak, Freeze, target harian,
 dan hasil kuis disimpan lokal di browser yang dipakai lewat
-`localStorage`. Progres tidak dikirim ke server dan tidak ikut tersimpan
-di repository ini.
+`localStorage`.
 
-Karena progresnya lokal, browser atau perangkat lain punya progresnya
-sendiri. Menghapus data situs di browser juga menghapus progres lokalnya.
+Bila masuk dengan email lewat tombol **Masuk** atau tab **Akun**
+(Supabase Auth, dengan konfirmasi email dan lupa kata sandi), snapshot
+progres disinkronkan ke tabel `kotoba_progress` yang dilindungi Row
+Level Security per pengguna. Saat pertama masuk, progres lokal dan
+progres di akun digabung tanpa membuang salah satunya, jadi progres
+lama tidak hilang. Keluar dari akun tidak menghapus progres lokal.
+
+Tampilan dan perilaku versi ini sama persis dengan versi Muse karena
+memakai bundle client yang sama (`docs/bundle.js` dan `docs/styles.css`);
+`docs/app.js` hanya mengganti lapisan datanya menjadi lokal plus
+sinkronisasi Supabase.
 
 Target harian bisa diubah dari tab **Progres**.
 
@@ -38,6 +46,7 @@ Struktur repository siap disajikan GitHub Pages dari branch `main`, folder
 └── docs/
     ├── index.html
     ├── app.js
+    ├── bundle.js
     ├── styles.css
     ├── vocab.json
     ├── manifest.webmanifest
@@ -50,8 +59,9 @@ Versi ini juga PWA: ada `manifest.webmanifest` dan service worker
 (`sw.js`) yang menyimpan app shell beserta `vocab.json` di cache, jadi
 aplikasinya bisa diinstal dari browser (misalnya Brave atau Chrome di
 Android lewat menu **Install app** / **Tambahkan ke layar utama**) dan
-tetap bisa dibuka offline setelah kunjungan pertama. Progres tetap
-lokal di browser, termasuk di aplikasi yang terinstal.
+tetap bisa dibuka offline setelah kunjungan pertama, termasuk di
+aplikasi yang terinstal. Ikonnya memakai logo K yang sama dalam format
+SVG 192, 512, dan maskable.
 
 Semua path di `docs/index.html` dan `docs/app.js` bersifat relatif, jadi
 situs bekerja dari subpath repository. Setelah GitHub Pages diaktifkan
@@ -77,7 +87,9 @@ Lalu buka alamat lokal yang ditampilkan server tersebut.
   `.gitignore` sudah menutup pola-pola itu.
 - `docs/vocab.json` hanya berisi dataset kosakata publik dan arti bahasa
   Indonesianya, tanpa progres dan tanpa kata buatan pengguna.
-- Tidak ada konfigurasi layanan akun atau database cloud di repository ini.
+- Kunci Supabase di `docs/app.js` adalah publishable key yang memang
+  aman untuk client dan dibatasi Row Level Security. Secret key dan
+  service_role key tidak pernah masuk repository ini.
 
 ## Sumber dan atribusi
 
@@ -91,5 +103,5 @@ Lalu buka alamat lokal yang ditampilkan server tersebut.
   daftar resmi JLPT, karena JLPT tidak menerbitkan daftar kata resmi.
 - Font [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP)
   dari Google Fonts, lisensi SIL Open Font License 1.1.
-- Urutan goresan kanji pada versi Muse berasal dari
+- Urutan goresan kanji berasal dari
   [KanjiVG](http://kanjivg.tagaini.net), lisensi CC BY-SA 3.0.

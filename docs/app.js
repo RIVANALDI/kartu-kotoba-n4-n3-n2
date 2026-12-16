@@ -1,73 +1,27 @@
-/* Kartu Kotoba versi GitHub Pages.
-   Tidak ada akun dan tidak ada login. Progres Leitner, streak, Freeze,
-   target harian, hasil kuis, dan kata buatan sendiri disimpan lokal di
-   browser ini lewat localStorage. */
+/* Kartu Kotoba versi GitHub Pages (standalone).
+   Tampilan dan perilaku sama persis dengan versi Muse karena memakai
+   bundle client yang sama (bundle.js + styles.css). Berkas ini hanya
+   mengganti lapisan data: aksi yang di Muse dilayani server, di sini
+   dilayani lokal dari vocab.json + localStorage, lalu disinkronkan ke
+   Supabase bila pengguna masuk dengan email. Progres lama dari versi
+   standalone sebelumnya memakai kunci dan format yang sama, jadi tetap
+   terbaca tanpa migrasi. */
 
+const SUPABASE_URL = "https://dzcdzrxecsnggkexjfwp.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY =
+  "sb_publishable_t9piWAMF3yMiEcyMDPTEjA_sluGsmzt";
+
+const LOCAL_KEY = "kotoba-snapshot-local";
+const SESSION_KEY = "kotoba-supabase-session";
+const STROKE_KEY = "kotoba-stroke-cache";
 const LEVELS = ["N4", "N3", "N2"];
-const DECKS = [
-  ["N4", "N4"],
-  ["N3", "N3"],
-  ["N2", "N2"],
-  ["campur", "Campur"],
-  ["ulang", "Ulangi yang sulit"],
-  ["sendiri", "Kata sendiri"],
-];
-const NAV = [
-  ["beranda", "var(--primary-from)", "Beranda", ["M4 11.5 12 4l8 7.5", "M6 10v9h4.5v-5h3v5H18v-9"]],
-  ["daftar", "var(--accent)", "Daftar", ["M9 6h11", "M9 12h11", "M9 18h11", "M4.5 6h.01", "M4.5 12h.01", "M4.5 18h.01"]],
-  ["belajar", "var(--level-n4)", "Belajar", ["M8 3.5h11a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H8z", "M5.5 6.5h-1A1.5 1.5 0 0 0 3 8v11a1.5 1.5 0 0 0 1.5 1.5h1"]],
-  ["kuis", "var(--level-n3)", "Kuis", ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "m8.5 12.5 2.5 2.5 4.5-5"]],
-  ["progres", "#c25e7e", "Progres", ["M5 20V11", "M12 20V4", "M19 20v-6"]],
-];
 const FREEZE_WEEKLY_LIMIT = 3;
 const FREEZE_MAX_BALANCE = 3;
-const LOCAL_KEY = "kotoba-snapshot-local";
+const LEITNER_INTERVAL_DAYS = [0, 1, 2, 4, 8, 16, 30];
+const DAY_MS = 86400000;
+const nativeFetch = window.fetch.bind(window);
 
-let vocab = [];
-let snapshot = loadLocalSnapshot();
-let tab = "beranda";
-let deck = "N4";
-let furigana = true;
-
-// Keadaan sesi belajar
-let studyQueue = [];
-let studyIndex = 0;
-let flipped = false;
-let studyAdvancing = false;
-let studyResetting = false;
-let studyAdvanceToken = 0;
-let studyStats = { belum: 0, ragu: 0, hafal: 0 };
-let streakExplainOpen = false;
-
-// Keadaan kuis
-let quizPhase = "atur";
-let quizQuestions = [];
-let quizIndex = 0;
-let quizPicked = null;
-let quizScore = 0;
-let quizKind = "campur";
-let quizCount = 10;
-
-// Keadaan daftar
-let listQuery = "";
-let listStatus = "semua";
-let listLimit = 50;
-let expandedId = null;
-let showAddForm = false;
-
-// Keadaan target harian di tab Progres
-let targetError = "";
-let targetNotice = "";
-
-const root = document.getElementById("app");
-
-function esc(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
+/* ---------- Snapshot progres lokal ---------- */
 
 function emptySnapshot() {
   return {
@@ -87,13 +41,6 @@ function emptySnapshot() {
   };
 }
 
-/* Sistem progres Leitner per kata: box 0 sampai 6, interval jatuh
-   tempo 0, 1, 2, 4, 8, 16, 30 hari. Belum hafal turun 1 box dan
-   jatuh tempo sekarang, Ragu naik 1, Hafal naik 2. Benar-benar
-   hafal hanya box minimal 5. */
-const LEITNER_INTERVAL_DAYS = [0, 1, 2, 4, 8, 16, 30];
-const DAY_MS = 86400000;
-
 function clampBox(box) {
   return Math.min(6, Math.max(0, Math.trunc(Number(box) || 0)));
 }
@@ -108,25 +55,35 @@ function derivedStatus(entry) {
 /* Entri lama tanpa field Leitner dipetakan tanpa menghapus progres:
    hafal lama box 5, ragu box 3, belum box 1 hasil terakhir salah. */
 function normalizeProgressEntry(entry) {
-  if (entry.box !== undefined && entry.box !== null) {
+  const base = entry && typeof entry === "object" ? entry : {};
+  if (base.box !== undefined && base.box !== null) {
     return {
-      ...entry,
-      box: clampBox(entry.box),
-      dueAt: entry.dueAt ?? null,
-      correctCount: Math.max(0, entry.correctCount ?? 0),
-      wrongCount: Math.max(0, entry.wrongCount ?? 0),
-      lastResult: entry.lastResult ?? null,
-      seen: entry.seen ?? true,
+      wordId: String(base.wordId ?? ""),
+      box: clampBox(base.box),
+      dueAt: base.dueAt ?? null,
+      correctCount: Math.max(0, Math.trunc(Number(base.correctCount) || 0)),
+      wrongCount: Math.max(0, Math.trunc(Number(base.wrongCount) || 0)),
+      lastResult: base.lastResult ?? null,
+      seen: Boolean(base.seen ?? true),
+      reviews: Math.max(0, Math.trunc(Number(base.reviews) || 0)),
+      updatedAt: base.updatedAt ?? null,
+      status: base.status ?? null,
     };
   }
-  const updated = Date.parse(entry.updatedAt) || Date.now();
-  if (entry.status === "hafal") {
-    return { ...entry, box: 5, dueAt: new Date(updated + 16 * DAY_MS).toISOString(), correctCount: 1, wrongCount: 0, lastResult: "benar", seen: true };
+  const updated = Date.parse(base.updatedAt) || Date.now();
+  const common = {
+    wordId: String(base.wordId ?? ""),
+    seen: true,
+    reviews: Math.max(1, Math.trunc(Number(base.reviews) || 0)),
+    updatedAt: new Date(updated).toISOString(),
+  };
+  if (base.status === "hafal") {
+    return { ...common, box: 5, dueAt: new Date(updated + 16 * DAY_MS).toISOString(), correctCount: 1, wrongCount: 0, lastResult: "benar", status: "hafal" };
   }
-  if (entry.status === "ragu") {
-    return { ...entry, box: 3, dueAt: new Date(updated + 4 * DAY_MS).toISOString(), correctCount: 1, wrongCount: 0, lastResult: "benar", seen: true };
+  if (base.status === "ragu") {
+    return { ...common, box: 3, dueAt: new Date(updated + 4 * DAY_MS).toISOString(), correctCount: 1, wrongCount: 0, lastResult: "benar", status: "ragu" };
   }
-  return { ...entry, box: 1, dueAt: new Date(updated + DAY_MS).toISOString(), correctCount: 0, wrongCount: 1, lastResult: "salah", seen: true };
+  return { ...common, box: 1, dueAt: new Date(updated + DAY_MS).toISOString(), correctCount: 0, wrongCount: 1, lastResult: "salah", status: "belum" };
 }
 
 function normalizeSnapshot(value) {
@@ -136,17 +93,72 @@ function normalizeSnapshot(value) {
     Number.isInteger(snap.dailyTarget) && snap.dailyTarget >= 1 && snap.dailyTarget <= 200
       ? snap.dailyTarget
       : base.dailyTarget;
-  snap.progress = (Array.isArray(snap.progress) ? snap.progress : []).map(normalizeProgressEntry);
-  snap.studyDays = Array.isArray(snap.studyDays) ? snap.studyDays : [];
-  snap.quiz = Array.isArray(snap.quiz) ? snap.quiz : [];
-  snap.customWords = Array.isArray(snap.customWords) ? snap.customWords : [];
-  snap.streak = { ...base.streak, ...(snap.streak && typeof snap.streak === "object" ? snap.streak : {}) };
+  snap.progress = (Array.isArray(snap.progress) ? snap.progress : [])
+    .map(normalizeProgressEntry)
+    .filter((entry) => entry.wordId);
+  snap.studyDays = (Array.isArray(snap.studyDays) ? snap.studyDays : [])
+    .filter((entry) => entry && typeof entry.day === "string")
+    .map((entry) => ({
+      day: entry.day,
+      cards: Math.max(0, Math.trunc(Number(entry.cards) || 0)),
+      frozen: Boolean(entry.frozen),
+    }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+  snap.quiz = (Array.isArray(snap.quiz) ? snap.quiz : []).filter(
+    (entry) => entry && typeof entry === "object",
+  );
+  snap.customWords = (Array.isArray(snap.customWords) ? snap.customWords : []).filter(
+    (entry) => entry && typeof entry === "object" && entry.id,
+  );
+  snap.streak = {
+    ...base.streak,
+    ...(snap.streak && typeof snap.streak === "object" ? snap.streak : {}),
+  };
   snap.streak.freezeBalance = Math.min(
     FREEZE_MAX_BALANCE,
     Math.max(0, Math.trunc(Number(snap.streak.freezeBalance) || 0)),
   );
+  snap.streak.freezeAwardsGranted = Math.max(
+    0,
+    Math.trunc(Number(snap.streak.freezeAwardsGranted) || 0),
+  );
+  snap.streak.freezesUsed = Math.max(
+    0,
+    Math.trunc(Number(snap.streak.freezesUsed) || 0),
+  );
+  snap.streak.lastFreezeDay = snap.streak.lastFreezeDay ?? null;
   return snap;
 }
+
+function loadLocalSnapshot() {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_KEY);
+    if (!raw) return emptySnapshot();
+    return normalizeSnapshot(JSON.parse(raw));
+  } catch {
+    return emptySnapshot();
+  }
+}
+
+let snapshot = loadLocalSnapshot();
+let vocabPromise = null;
+let vocabWords = [];
+
+function saveLocal() {
+  snapshot.updatedAt = new Date().toISOString();
+  try {
+    window.localStorage.setItem(LOCAL_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Abaikan bila penyimpanan penuh, progres sesi ini tetap jalan.
+  }
+}
+
+function saveAndSync() {
+  saveLocal();
+  scheduleSyncPush();
+}
+
+/* ---------- Leitner, streak, Freeze (sama dengan server Muse) ---------- */
 
 function gradeEntry(prev, grade, now = Date.now()) {
   const base = prev ?? {
@@ -203,89 +215,6 @@ function compareQueue(a, b, now) {
   return 0;
 }
 
-function loadLocalSnapshot() {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_KEY);
-    if (!raw) return emptySnapshot();
-    const parsed = JSON.parse(raw);
-    return normalizeSnapshot(parsed);
-  } catch {
-    return emptySnapshot();
-  }
-}
-
-function saveLocal() {
-  snapshot.updatedAt = new Date().toISOString();
-  try {
-    window.localStorage.setItem(LOCAL_KEY, JSON.stringify(snapshot));
-  } catch {
-    // abaikan bila penyimpanan penuh
-  }
-}
-
-// ---------- Data turunan ----------
-
-function allWords() {
-  const custom = snapshot.customWords.map((word) => ({
-    id: word.id,
-    word: word.word,
-    reading: word.reading,
-    romaji: word.romaji,
-    meanings: [word.meaning],
-    pos: [],
-    level: word.level,
-    exampleJa: word.exampleJa,
-    exampleFurigana: null,
-    exampleId: null,
-    sortOrder: word.sortOrder,
-    isCustom: true,
-  }));
-  return [...vocab, ...custom];
-}
-
-function progressByWord() {
-  return new Map(snapshot.progress.map((entry) => [entry.wordId, entry]));
-}
-
-function deckWords(whichDeck) {
-  const words = allWords();
-  const progress = progressByWord();
-  if (whichDeck === "sendiri") return words.filter((word) => word.isCustom);
-  if (whichDeck === "ulang") {
-    return words.filter((word) => {
-      const entry = progress.get(word.id);
-      return entry?.seen && (clampBox(entry.box) < 5 || entry.lastResult === "salah");
-    });
-  }
-  if (whichDeck === "campur") return words;
-  return words.filter((word) => word.level === whichDeck);
-}
-
-function countsFor(words) {
-  const progress = progressByWord();
-  const counts = {
-    total: words.length, belum: 0, ragu: 0, hafal: 0, baru: 0,
-    dipelajari: 0, benar: 0, salah: 0, akurasi: null, jatuhTempo: 0,
-  };
-  const now = Date.now();
-  for (const word of words) {
-    const entry = progress.get(word.id);
-    const status = derivedStatus(entry);
-    if (!status) {
-      counts.baru += 1;
-      continue;
-    }
-    counts[status] += 1;
-    counts.dipelajari += 1;
-    counts.benar += entry.correctCount ?? 0;
-    counts.salah += entry.wrongCount ?? 0;
-    if (entry.dueAt && Date.parse(entry.dueAt) <= now) counts.jatuhTempo += 1;
-  }
-  const answered = counts.benar + counts.salah;
-  counts.akurasi = answered > 0 ? Math.round((counts.benar / answered) * 100) : null;
-  return counts;
-}
-
 function jakartaDay(offsetDays = 0) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Jakarta",
@@ -293,22 +222,25 @@ function jakartaDay(offsetDays = 0) {
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
-  const ms = Date.parse(`${parts}T00:00:00Z`) + offsetDays * 86400000;
+  const ms = Date.parse(`${parts}T00:00:00Z`) + offsetDays * DAY_MS;
   return new Date(ms).toISOString().slice(0, 10);
 }
 
 function shiftDay(day, offsetDays) {
-  const ms = Date.parse(`${day}T00:00:00Z`) + offsetDays * 86400000;
+  const ms = Date.parse(`${day}T00:00:00Z`) + offsetDays * DAY_MS;
   return new Date(ms).toISOString().slice(0, 10);
 }
 
 function dayDiff(from, to) {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+  return Math.round(
+    (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS,
+  );
 }
 
 function frozenInWindow(days, endDay) {
   return days.filter(
-    (entry) => entry.frozen && dayDiff(entry.day, endDay) >= 0 && dayDiff(entry.day, endDay) < 7,
+    (entry) =>
+      entry.frozen && dayDiff(entry.day, endDay) >= 0 && dayDiff(entry.day, endDay) < 7,
   ).length;
 }
 
@@ -322,11 +254,6 @@ function canFreeze(days, newDays) {
   );
 }
 
-/* Api beruntun dan bekukan otomatis: tidak ada bekukan manual. Bila satu
-   hari penuh terlewat tanpa belajar, 1 bekukan otomatis terpakai untuk
-   hari itu selama saldo tersedia, maksimal 3 hari beku dalam 7 hari dan
-   saldo tersimpan maksimal 3. Saldo mulai 1, bertambah 1 tiap 7 hari
-   belajar. Hari ini tidak dibekukan karena harinya belum selesai. */
 function reconcileStreak() {
   const days = snapshot.studyDays;
   const state = snapshot.streak;
@@ -385,7 +312,8 @@ function reconcileStreak() {
 function computeStreak() {
   reconcileStreak();
   const byDay = new Map(snapshot.studyDays.map((entry) => [entry.day, entry]));
-  const todayRow = byDay.get(jakartaDay());
+  const today = jakartaDay();
+  const todayRow = byDay.get(today);
   const studiedToday = Boolean(todayRow && !todayRow.frozen);
   const frozenToday = Boolean(todayRow && todayRow.frozen);
   let current = 0;
@@ -405,22 +333,19 @@ function computeStreak() {
     best = Math.max(best, chain);
     prevDay = row.day;
   }
-  const totalStudiedDays = snapshot.studyDays.filter((entry) => !entry.frozen).length;
+  const sunday = shiftDay(today, -new Date(`${today}T00:00:00Z`).getUTCDay());
   return {
     current,
     best,
     studiedToday,
     frozenToday,
     todayCards: todayRow?.cards ?? 0,
-    totalStudiedDays,
-    freezeUsedThisWeek: snapshot.studyDays.filter((entry) => {
-      const today = jakartaDay();
-      const sunday = shiftDay(today, -new Date(`${today}T00:00:00Z`).getUTCDay());
-      return entry.frozen && entry.day >= sunday && entry.day <= today;
-    }).length,
+    dailyTarget: snapshot.dailyTarget,
+    freezeBalance: snapshot.streak.freezeBalance,
+    freezeUsedThisWeek: snapshot.studyDays.filter(
+      (entry) => entry.frozen && entry.day >= sunday && entry.day <= today,
+    ).length,
     week: Array.from({ length: 7 }, (_, i) => {
-      const today = jakartaDay();
-      const sunday = shiftDay(today, -new Date(`${today}T00:00:00Z`).getUTCDay());
       const day = shiftDay(sunday, i);
       const row = day <= today ? byDay.get(day) : undefined;
       return {
@@ -428,6 +353,7 @@ function computeStreak() {
         state: !row ? "kosong" : row.frozen ? "beku" : "belajar",
       };
     }),
+    totalStudiedDays: snapshot.studyDays.filter((entry) => !entry.frozen).length,
   };
 }
 
@@ -453,14 +379,90 @@ function recordStudyDay(cards = 0) {
   }
 }
 
-function markWord(wordId, status) {
-  const index = snapshot.progress.findIndex((entry) => entry.wordId === wordId);
-  const prev = index >= 0 ? normalizeProgressEntry(snapshot.progress[index]) : null;
-  const next = { wordId, ...gradeEntry(prev, status) };
-  if (index >= 0) snapshot.progress[index] = next;
-  else snapshot.progress.push(next);
-  recordStudyDay(1);
-  saveLocal();
+/* ---------- Kosakata dan kartu ---------- */
+
+async function loadVocab() {
+  if (!vocabPromise) {
+    vocabPromise = nativeFetch("./vocab.json")
+      .then((response) => {
+        if (!response.ok) throw new Error("vocab.json gagal dimuat");
+        return response.json();
+      })
+      .then((words) => {
+        vocabWords = Array.isArray(words) ? words : [];
+        return vocabWords;
+      })
+      .catch((error) => {
+        vocabPromise = null;
+        throw error;
+      });
+  }
+  return vocabPromise;
+}
+
+function allWords() {
+  const custom = snapshot.customWords.map((word) => ({
+    id: word.id,
+    word: word.word,
+    reading: word.reading,
+    romaji: word.romaji ?? "",
+    meanings: [word.meaning],
+    pos: [],
+    level: word.level,
+    exampleJa: word.exampleJa ?? null,
+    exampleFurigana: null,
+    exampleId: null,
+    sortOrder: word.sortOrder ?? 100000,
+    isCustom: true,
+  }));
+  return [...vocabWords, ...custom].sort(
+    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0),
+  );
+}
+
+function progressByWord() {
+  return new Map(snapshot.progress.map((entry) => [entry.wordId, entry]));
+}
+
+function toCard(word, progress) {
+  const entry = progress.get(word.id);
+  return {
+    id: word.id,
+    word: word.word,
+    reading: word.reading,
+    romaji: word.romaji ?? "",
+    meanings: Array.isArray(word.meanings) ? word.meanings : [],
+    pos: Array.isArray(word.pos) ? word.pos : [],
+    level: word.level,
+    isCustom: Boolean(word.isCustom),
+    exampleJa: word.exampleJa ?? null,
+    exampleFurigana: word.exampleFurigana ?? null,
+    exampleId: word.exampleId ?? null,
+    status: entry ? derivedStatus(entry) : null,
+    reviews: entry?.reviews ?? 0,
+    box: entry ? clampBox(entry.box) : 0,
+    dueAt: entry?.dueAt ?? null,
+    correctCount: entry?.correctCount ?? 0,
+    wrongCount: entry?.wrongCount ?? 0,
+    lastResult: entry?.lastResult ?? null,
+    seen: Boolean(entry?.seen),
+  };
+}
+
+function isHardCard(card) {
+  return card.seen && (card.box < 5 || card.lastResult === "salah");
+}
+
+function deckCards(deck) {
+  const progress = progressByWord();
+  const words = allWords();
+  const filtered =
+    deck === "sendiri"
+      ? words.filter((word) => word.isCustom)
+      : deck === "campur" || deck === "ulang"
+        ? words
+        : words.filter((word) => word.level === deck);
+  return filtered.map((word) => toCard(word, progress));
 }
 
 function shuffle(items) {
@@ -472,708 +474,1131 @@ function shuffle(items) {
   return arr;
 }
 
-function speak(text) {
-  try {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "ja-JP";
-    utterance.rate = 0.88;
-    const voice = window.speechSynthesis
-      .getVoices()
-      .find((candidate) => candidate.lang.toLowerCase().startsWith("ja"));
-    if (voice) utterance.voice = voice;
-    window.speechSynthesis.speak(utterance);
-  } catch {
-    // Suara Jepang bergantung pada perangkat.
-  }
+function accuracyPercent(benar, salah) {
+  const answered = benar + salah;
+  return answered > 0 ? Math.round((benar / answered) * 100) : null;
 }
 
-function furiganaHtml(text) {
-  if (!text || !furigana) return "";
-  return esc(text).replace(
-    /\{([^|}]+)\|([^}]+)\}/g,
-    "<ruby>$1<rt>$2</rt></ruby>",
-  );
-}
-
-/* Cara baca terpisah hanya untuk kata berkanji. Kata hiragana atau
-   katakana murni sudah terbaca dari kata besarnya. */
-function showCardReading(card) {
-  return (
-    /[\u3400-\u4dbf\u4e00-\u9fff\u3005]/.test(card.word) &&
-    Boolean(card.reading) &&
-    card.reading !== card.word
-  );
-}
-
-// ---------- Tampilan ----------
-
-function navIcon(paths) {
-  return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths.map((d) => `<path d="${d}"/>`).join("")}</svg>`;
-}
-
-function segmentedBar(counts) {
-  const total = Math.max(counts.total, 1);
-  const pct = (value) => `${(value / total) * 100}%`;
-  return `<div class="bar" role="img" aria-label="Sudah hafal ${counts.hafal}, ragu ${counts.ragu}, belum hafal ${counts.belum}, belum dipelajari ${counts.baru} dari ${counts.total} kata">
-    <span class="hafal" style="width:${pct(counts.hafal)}"></span>
-    <span class="ragu" style="width:${pct(counts.ragu)}"></span>
-    <span class="belum" style="width:${pct(counts.belum)}"></span>
-  </div>`;
-}
-
-function render() {
-  const streak = computeStreak();
-  const fixed = tab === "belajar" || tab === "kuis";
-  root.innerHTML = `
-  <div class="shell">
-    <header class="topbar">
-      <svg class="logo-badge" aria-hidden="true" viewBox="0 0 48 48"><rect x="15" y="5" width="27" height="36" rx="6" transform="rotate(10 28 23)" fill="#dce8cf" stroke="#4d7c0f" stroke-width="2.4"/><rect x="6" y="6" width="27" height="36" rx="6" transform="rotate(-6 19 24)" fill="#f3f8fd" stroke="#223a5e" stroke-width="2.6"/><path d="M15.5 15v18M26 15.5 16.8 23.4M18.6 25.2 27 33" fill="none" stroke="#223a5e" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="36.5" cy="38" r="6.4" fill="#b93a22"/><path d="M33.8 35.4h5.4M36.5 35.4v5.2M34.2 40.6h4.6" fill="none" stroke="#f3f8fd" stroke-width="1.5" stroke-linecap="round"/></svg><h1>Kotoba <span>N4 · N3 · N2</span></h1>
-      <button type="button" class="chip ${streak.frozenToday ? "frozen" : streak.studiedToday ? "lit" : ""}" data-action="goto" data-tab="beranda" aria-label="Api beruntun ${streak.current} hari">
-        ${streak.frozenToday ? "❄" : "🔥"} ${streak.current}
-      </button>
-      <button type="button" class="chip" data-action="toggle-furigana" aria-pressed="${furigana}" aria-label="Furigana ${furigana ? "nyala" : "mati"}" style="${furigana ? "color:var(--accent)" : "text-decoration:line-through"}">あ</button>
-    </header>
-    ${tab === "belajar" || tab === "daftar" ? deckPickerHtml() : ""}
-    <main class="content ${fixed ? "fixed" : ""}">
-      ${tab === "beranda" ? homeHtml(streak) : ""}
-      ${tab === "belajar" ? studyHtml() : ""}
-      ${tab === "daftar" ? listHtml() : ""}
-      ${tab === "kuis" ? quizHtml() : ""}
-      ${tab === "progres" ? progressHtml(streak) : ""}
-    </main>
-    ${streakExplainOpen ? streakExplainHtml() : ""}
-    <nav class="bottombar" aria-label="Navigasi utama">
-      <div class="grid">
-        ${NAV.map(([id, color, label, paths]) => `
-          <button type="button" class="${tab === id ? "active" : ""}" data-action="goto" data-tab="${id}" aria-current="${tab === id ? "page" : "false"}" style="${tab === id ? `color:${color}` : ""}">
-            <span aria-hidden="true" style="color:${color};opacity:${tab === id ? 1 : 0.75};background:${tab === id ? `color-mix(in srgb, ${color} 18%, transparent)` : "transparent"};border-radius:999px;padding:0.125rem 0.75rem;display:flex">${navIcon(paths)}</span>${label}
-          </button>`).join("")}
-      </div>
-    </nav>
-  </div>`;
-  bindEvents();
-}
-
-function deckPickerHtml() {
-  return `<div class="segmented" role="tablist" aria-label="Pilih level">
-    ${DECKS.map(([id, label]) => `<button type="button" role="tab" aria-selected="${deck === id}" class="${deck === id ? "active" : ""}" data-action="deck" data-deck="${id}">${label}</button>`).join("")}
-  </div>`;
-}
-
-const WEEKDAY_LABELS = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
-function weekStripHtml(streak) {
-  const cells = streak.week.map((entry, index) => {
-    const weekday = WEEKDAY_LABELS[new Date(`${entry.day}T00:00:00Z`).getUTCDay()] ?? "";
-    const today = entry.day === jakartaDay();
-    const bg = entry.state === "belajar" ? "#ffffff" : entry.state === "beku" ? "var(--freeze)" : "rgba(255,255,255,0.25)";
-    const icon = entry.state === "belajar" ? "🔥" : entry.state === "beku" ? "❄" : "·";
-    const label = entry.state === "belajar" ? "belajar" : entry.state === "beku" ? "freeze" : "kosong";
-    return `<button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="${weekday} ${entry.day}: ${label}${today ? " (hari ini)" : ""}. Ketuk untuk penjelasan ikon streak." style="flex:1;display:flex;flex-direction:column;align-items:center;gap:0.25rem;border:0;background:transparent;color:inherit;padding:0.125rem 0">
-      <span aria-hidden="true" style="width:2rem;height:2rem;border-radius:999px;display:flex;align-items:center;justify-content:center;background:${bg};color:#fff;font-size:0.875rem;${today ? "box-shadow:0 0 0 2px transparent,0 0 0 4px #ffffff" : ""}">${icon}</span>
-      <span aria-hidden="true" style="font-size:0.6875rem;color:#ffffff;${today ? "font-weight:800" : "opacity:0.85"}">${weekday}</span>
-    </button>`;
-  }).join("");
-  return `<div role="img" aria-label="Minggu ini, Minggu sampai Sabtu: merah hari belajar, biru hari freeze, redup hari kosong" style="display:flex;gap:0.25rem;margin-top:0.875rem">${cells}</div>`;
-}
-
-function streakExplainHtml() {
-  return `<div class="streak-sheet-overlay">
-    <button type="button" class="streak-sheet-backdrop" data-action="streak-explain-close" aria-label="Tutup penjelasan ikon streak"></button>
-    <div class="streak-sheet" role="dialog" aria-modal="true" aria-label="Penjelasan ikon streak">
-      <div class="streak-sheet-head">
-        <h3>Arti ikon</h3>
-        <button type="button" class="small-learn-btn" data-action="streak-explain-close">Tutup</button>
-      </div>
-      <ul>
-        <li><span class="sheet-icon" aria-hidden="true">🔥</span><span><strong>Api:</strong> streak hari belajar.</span></li>
-        <li><span class="sheet-icon" aria-hidden="true">🏆</span><span><strong>Piala:</strong> rekor terbaik.</span></li>
-        <li><span class="sheet-icon" aria-hidden="true">❄</span><span><strong>Salju:</strong> Freeze terpakai minggu ini. Freeze otomatis dipakai bila sehari tidak belajar.</span></li>
-        <li><span class="sheet-icon" aria-hidden="true">●</span><span><strong>Merah</strong> belajar, <strong>biru</strong> dibekukan, <strong>redup</strong> kosong.</span></li>
-      </ul>
-    </div>
-  </div>`;
-}
-
-function homeHtml(streak) {
-  const overall = countsFor(allWords());
-  const target = snapshot.dailyTarget;
-  return `
-  <section aria-label="Beranda">
-    <div class="panel absen">
-      <p style="margin:0;font-weight:700;font-size:1.125rem">Lanjut belajar</p>
-      <p class="small muted" style="margin:0.25rem 0 0">
-        ${streak.studiedToday ? "Apimu sudah menyala hari ini." : streak.frozenToday ? "Hari ini freeze, apimu aman." : "Belajar sebentar hari ini supaya apimu menyala."}
-        Target hari ini ${streak.todayCards} dari ${target} kartu.
-      </p>
-      <div class="bar"><span class="hafal" style="width:${Math.min(100, (streak.todayCards / Math.max(target, 1)) * 100)}%"></span></div>
-      <div class="streak-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem">
-          <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Api beruntun ${streak.current} hari. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;gap:0.625rem;border:0;background:transparent;color:#ffffff;padding:0;text-align:left">
-            <span aria-hidden="true" style="width:3.5rem;height:3.5rem;border-radius:999px;background:#ffffff;display:flex;align-items:center;justify-content:center;font-size:1.75rem;box-shadow:0 6px 14px rgba(0,0,0,0.18)">${streak.frozenToday ? "❄" : "🔥"}</span>
-            <strong aria-hidden="true" style="font-size:2.25rem;line-height:1">${streak.current}</strong>
-          </button>
-          <div style="display:flex;flex-direction:column;align-items:stretch;gap:0.375rem;flex:none">
-            <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Rekor terbaik ${streak.best} hari. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;justify-content:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.75rem;font-size:1.25rem">🏆 <strong aria-hidden="true">${streak.best}</strong></button>
-            <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;justify-content:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.75rem;font-size:1.25rem">❄ <strong aria-hidden="true">${streak.freezeUsedThisWeek}/3</strong></button>
-          </div>
-        </div>
-        ${weekStripHtml(streak)}
-      </div>
-      <div class="actions-row">
-        <button type="button" class="btn" data-action="start-study" data-deck="${deck}">Belajar ${esc(deck === "campur" ? "campuran" : deck === "ulang" ? "yang sulit" : deck === "sendiri" ? "kata sendiri" : deck)}</button>
-        <button type="button" class="btn secondary" data-action="goto" data-tab="kuis">Kuis</button>
-      </div>
-    </div>
-    <div class="grid-2">
-      <div class="stat"><div class="num">${overall.dipelajari.toLocaleString("id-ID")}</div><div class="small muted">sudah dipelajari</div></div>
-      <div class="stat"><div class="num">${overall.hafal.toLocaleString("id-ID")}</div><div class="small muted">benar-benar hafal</div></div>
-    </div>
-  </section>`;
-}
-
-function startStudy(whichDeck) {
-  deck = whichDeck;
-  const pool = deckWords(deck);
+function levelCounts() {
   const progress = progressByWord();
   const now = Date.now();
-  studyQueue = shuffle(pool)
-    .sort((a, b) => compareQueue(progress.get(a.id), progress.get(b.id), now))
-    .slice(0, 20);
-  studyAdvanceToken += 1;
-  studyAdvancing = false;
-  studyResetting = false;
-  studyIndex = 0;
-  flipped = false;
-  studyStats = { belum: 0, ragu: 0, hafal: 0 };
-  tab = "belajar";
-  render();
+  const levels = LEVELS.map((level) => ({
+    level,
+    total: 0,
+    belum: 0,
+    ragu: 0,
+    hafal: 0,
+    belumDipelajari: 0,
+    dipelajari: 0,
+    benar: 0,
+    salah: 0,
+    akurasi: null,
+    jatuhTempo: 0,
+    sisa: 0,
+  }));
+  const words = allWords();
+  let customCount = 0;
+  for (const word of words) {
+    const bucket = levels.find((entry) => entry.level === word.level);
+    if (!bucket) continue;
+    bucket.total += 1;
+    if (word.isCustom) customCount += 1;
+    const entry = progress.get(word.id);
+    if (!entry || !entry.seen) {
+      bucket.belumDipelajari += 1;
+      continue;
+    }
+    bucket.dipelajari += 1;
+    bucket.benar += entry.correctCount ?? 0;
+    bucket.salah += entry.wrongCount ?? 0;
+    if (entry.dueAt && Date.parse(entry.dueAt) <= now) bucket.jatuhTempo += 1;
+    const status = derivedStatus(entry);
+    if (status) bucket[status] += 1;
+  }
+  for (const bucket of levels) {
+    bucket.sisa = bucket.total - bucket.hafal;
+    bucket.akurasi = accuracyPercent(bucket.benar, bucket.salah);
+  }
+  return { levels, totalWords: words.length, customCount };
 }
 
-function studyHtml() {
-  if (studyQueue.length === 0) {
-    return `<section aria-label="Belajar">
-      <h2 class="page">Belajar</h2>
-      <div class="panel">
-        <p style="margin:0">${deck === "sendiri" ? "Belum ada kata buatan sendiri. Tambahkan dari tab Daftar ya." : deck === "ulang" ? "Belum ada kata yang sulit. Tandai kartu sebagai belum hafal atau ragu dulu ya." : "Kartunya belum siap."}</p>
-        <button type="button" class="btn" data-action="start-study" data-deck="${deck}" style="margin-top:0.75rem">Mulai sesi</button>
-      </div>
-    </section>`;
-  }
-  if (studyIndex >= studyQueue.length) {
-    return `<section aria-label="Belajar selesai">
-      <h2 class="page">Sesi selesai</h2>
-      <div class="panel">
-        <p style="margin:0">Kamu menilai ${studyQueue.length} kartu: ${studyStats.hafal} hafal, ${studyStats.ragu} ragu, ${studyStats.belum} belum hafal.</p>
-        <div class="actions-row">
-          <button type="button" class="btn" data-action="start-study" data-deck="${deck}" ${studyAdvancing ? "disabled" : ""}>Sesi lagi</button>
-          <button type="button" class="btn secondary" data-action="goto" data-tab="beranda">Beranda</button>
-        </div>
-      </div>
-    </section>`;
-  }
-  const card = studyQueue[studyIndex];
-  const wordSize = card.word.length <= 2 ? "4.5rem" : card.word.length <= 4 ? "3.5rem" : "2.75rem";
-  const backWordSize = card.word.length <= 2 ? "4rem" : card.word.length <= 4 ? "3.25rem" : "2.75rem";
-  const showReading = showCardReading(card);
-  return `
-  <section aria-label="Belajar" style="display:flex;flex-direction:column;flex:1;min-height:0">
-    <p class="small muted" style="margin:0.6rem 0 0">Kartu ${studyIndex + 1} dari ${studyQueue.length} · ${esc(card.level)}${card.isCustom ? " · kata sendiri" : ""}</p>
-    <div class="bar"><span class="hafal" style="width:${(studyIndex / studyQueue.length) * 100}%"></span></div>
-    <div class="flashcard-scene">
-      <div class="flashcard-inner ${flipped ? "flipped" : ""} ${studyResetting ? "resetting" : ""}">
-        <div class="flashcard-face flashcard-front" data-action="flip" role="button" tabindex="${flipped ? "-1" : "0"}" aria-disabled="${studyAdvancing}" aria-hidden="${flipped}" aria-label="Kartu ${esc(card.word)}, ketuk untuk melihat ${showReading ? "cara baca dan arti" : "arti"}">
-          <p class="card-word" style="font-size:${wordSize}">${esc(card.word)}</p>
-        </div>
-        <div class="flashcard-face flashcard-back" data-action="flip" role="button" tabindex="${flipped ? "0" : "-1"}" aria-disabled="${studyAdvancing}" aria-hidden="${!flipped}" aria-label="${esc(card.word)}${showReading ? ` dibaca ${esc(card.reading)}` : ""}, artinya ${esc(card.meanings.join("; "))}, ketuk untuk kembali">
-          <p class="card-word" style="font-size:${backWordSize}">${esc(card.word)}</p>
-          ${showReading ? `<p class="card-reading">${esc(card.reading)}</p>` : ""}
-          <p class="card-meaning">${esc(card.meanings.join("; "))}</p>
-        </div>
-      </div>
-    </div>
-    ${flipped ? `
-    <div class="actions-row" role="group" aria-label="Nilai kartu ini">
-      <button type="button" class="btn secondary" data-action="mark" data-status="belum" ${studyAdvancing ? "disabled" : ""}><span class="status-dot dot-belum"></span>Belum hafal</button>
-      <button type="button" class="btn secondary" data-action="mark" data-status="ragu" ${studyAdvancing ? "disabled" : ""}><span class="status-dot dot-ragu"></span>Ragu</button>
-      <button type="button" class="btn" data-action="mark" data-status="hafal" ${studyAdvancing ? "disabled" : ""}><span class="status-dot dot-hafal"></span>Hafal</button>
-    </div>` : `
-    <div class="actions-row">
-      <button type="button" class="btn secondary" data-action="skip" ${studyAdvancing ? "disabled" : ""}>Lewati</button>
-      <button type="button" class="btn" data-action="flip" ${studyAdvancing ? "disabled" : ""}>Lihat arti</button>
-    </div>`}
-  </section>`;
-}
+/* ---------- Aksi lokal, bentuk respons sama dengan server Muse ---------- */
 
-function listHtml() {
-  const progress = progressByWord();
-  const query = listQuery.trim().toLowerCase();
-  let words = deckWords(deck);
-  if (listStatus !== "semua") {
-    words = words.filter((word) => {
-      const status = derivedStatus(progress.get(word.id)) ?? "baru";
-      return status === listStatus;
-    });
-  }
-  if (query) {
-    words = words.filter((word) =>
-      [word.word, word.reading, word.romaji, ...word.meanings]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
+const actions = {
+  async setDailyTarget(args) {
+    const dailyTarget = Math.trunc(Number(args.dailyTarget));
+    if (!Number.isInteger(dailyTarget) || dailyTarget < 1) {
+      throw new Error("Target hariannya minimal 1 kartu ya.");
+    }
+    if (dailyTarget > 200) {
+      throw new Error("Target hariannya maksimal 200 kartu ya.");
+    }
+    snapshot.dailyTarget = dailyTarget;
+    saveAndSync();
+    return { ok: true, dailyTarget };
+  },
+
+  async getOverview() {
+    await loadVocab();
+    const { levels, totalWords, customCount } = levelCounts();
+    return {
+      totalWords,
+      customCount,
+      untranslatedCount: 0,
+      unauditedCount: 0,
+      levels,
+    };
+  },
+
+  async getProgress() {
+    await loadVocab();
+    const { levels, totalWords, customCount } = levelCounts();
+    const sum = (pick) => levels.reduce((total, entry) => total + pick(entry), 0);
+    const overall = {
+      total: totalWords,
+      belum: sum((entry) => entry.belum),
+      ragu: sum((entry) => entry.ragu),
+      hafal: sum((entry) => entry.hafal),
+      belumDipelajari: sum((entry) => entry.belumDipelajari),
+      dipelajari: sum((entry) => entry.dipelajari),
+      benar: sum((entry) => entry.benar),
+      salah: sum((entry) => entry.salah),
+      akurasi: accuracyPercent(sum((entry) => entry.benar), sum((entry) => entry.salah)),
+      jatuhTempo: sum((entry) => entry.jatuhTempo),
+      sisa: totalWords - sum((entry) => entry.hafal),
+    };
+    const progress = progressByWord();
+    const hardest = allWords()
+      .map((word) => toCard(word, progress))
+      .filter((card) => card.seen && (card.lastResult === "salah" || card.box < 5))
+      .sort((a, b) => {
+        const salahA = a.lastResult === "salah" ? 0 : 1;
+        const salahB = b.lastResult === "salah" ? 0 : 1;
+        if (salahA !== salahB) return salahA - salahB;
+        if (a.wrongCount !== b.wrongCount) return b.wrongCount - a.wrongCount;
+        if (a.box !== b.box) return a.box - b.box;
+        const dueA = a.dueAt ? Date.parse(a.dueAt) : Number.POSITIVE_INFINITY;
+        const dueB = b.dueAt ? Date.parse(b.dueAt) : Number.POSITIVE_INFINITY;
+        return dueA - dueB;
+      })
+      .slice(0, 12);
+    const quizRows = [...snapshot.quiz].sort((a, b) =>
+      String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")),
     );
-  }
-  const shown = words.slice(0, listLimit);
-  return `
-  <section aria-label="Daftar kata">
-    <h2 class="page">Daftar kata</h2>
-    <label class="field">Cari kata, cara baca, romaji, atau arti
-      <input class="text" type="search" data-input="list-query" value="${esc(listQuery)}" placeholder="misalnya 船, ふね, fune, kapal" />
-    </label>
-    <div class="segmented" role="tablist" aria-label="Filter status">
-      ${[["semua", "Semua"], ["baru", "Baru"], ["belum", "Belum"], ["ragu", "Ragu"], ["hafal", "Hafal"]].map(([id, label]) => `<button type="button" role="tab" aria-selected="${listStatus === id}" class="${listStatus === id ? "active" : ""}" data-action="list-status" data-status="${id}">${label}</button>`).join("")}
-    </div>
-    <p class="small muted">${words.length.toLocaleString("id-ID")} kata</p>
-    <button type="button" class="btn secondary block" data-action="toggle-add">${showAddForm ? "Tutup formulir" : "Tambah kata sendiri"}</button>
-    ${showAddForm ? addWordFormHtml() : ""}
-    <div>
-      ${shown.map((word) => {
-        const entry = progress.get(word.id);
-        const status = derivedStatus(entry);
-        const expanded = expandedId === word.id;
-        return `
-        <button type="button" class="word-row" data-action="expand" data-id="${esc(word.id)}" aria-expanded="${expanded}">
-          ${status ? `<span class="status-dot dot-${status}" aria-label="Status ${status}"></span>` : ""}
-          <span class="w">${esc(word.word)}</span>
-          <span class="r">${esc(word.reading)}</span>
-          <span class="m">${esc(word.meanings.join("; "))}</span>
-          <span class="tiny">${esc(word.level)}</span>
-        </button>
-        ${expanded ? `<div class="word-detail">
-          <p style="margin:0"><strong>${esc(word.word)}</strong> · ${esc(word.reading)}${word.romaji ? ` · ${esc(word.romaji)}` : ""} · ${esc(word.level)}${word.isCustom ? " · kata sendiri" : ""}</p>
-          <p style="margin:0.4rem 0 0">${esc(word.meanings.join("; "))}</p>
-          <p class="small muted" style="margin:0.4rem 0 0">${entry?.seen ? `Box ${clampBox(entry.box)} dari 6 · benar ${entry.correctCount ?? 0} · salah ${entry.wrongCount ?? 0}` : "Belum pernah dilihat"}</p>
-          ${word.exampleJa ? `<p style="margin:0.6rem 0 0;line-height:1.9">${furigana && word.exampleFurigana ? furiganaHtml(word.exampleFurigana) : esc(word.exampleJa)}</p>` : ""}
-          ${word.exampleId ? `<p class="small muted" style="margin:0.2rem 0 0">${esc(word.exampleId)}</p>` : ""}
-          <div class="actions-row">
-            <button type="button" class="btn secondary" data-action="speak" data-text="${esc(word.reading)}">Dengarkan</button>
-            <button type="button" class="btn secondary" data-action="mark-word" data-id="${esc(word.id)}" data-status="belum">Tandai sulit</button>
-            ${word.isCustom ? `<button type="button" class="btn danger" data-action="delete-word" data-id="${esc(word.id)}">Hapus</button>` : ""}
-          </div>
-        </div>` : ""}`;
-      }).join("")}
-    </div>
-    ${words.length > listLimit ? `<button type="button" class="btn secondary block" data-action="list-more" style="margin-top:0.75rem">Tampilkan lagi</button>` : ""}
-  </section>`;
-}
-
-function addWordFormHtml() {
-  return `<form class="panel" data-form="add-word">
-    <h3 style="margin:0">Kata sendiri</h3>
-    <label class="field">Kata Jepang<input class="text" name="word" required maxlength="40" /></label>
-    <label class="field">Cara baca<input class="text" name="reading" required maxlength="60" /></label>
-    <label class="field">Romaji<input class="text" name="romaji" maxlength="60" /></label>
-    <label class="field">Arti bahasa Indonesia<input class="text" name="meaning" required maxlength="160" /></label>
-    <label class="field">Level
-      <select class="text" name="level">${LEVELS.map((level) => `<option value="${level}" ${level === "N4" ? "selected" : ""}>${level}</option>`).join("")}</select>
-    </label>
-    <label class="field">Contoh kalimat Jepang<input class="text" name="example" maxlength="200" /></label>
-    <button type="submit" class="btn block" style="margin-top:1rem">Simpan kata</button>
-  </form>`;
-}
-
-function startQuiz() {
-  const pool = deckWords(deck).filter((word) => word.meanings.length > 0);
-  const picked = shuffle(pool).slice(0, quizCount);
-  quizQuestions = picked.map((card, index) => {
-    const kind = quizKind === "campur" ? (index % 2 === 0 ? "reading" : "meaning") : quizKind;
-    const correct = kind === "reading" ? card.reading : card.meanings[0];
-    const distractors = [];
-    for (const other of shuffle(pool)) {
-      if (distractors.length >= 3) break;
-      const value = kind === "reading" ? other.reading : other.meanings[0];
-      if (value && value !== correct && !distractors.includes(value)) distractors.push(value);
-    }
-    const options = shuffle([correct, ...distractors]);
-    return { card, kind, options, answerIndex: options.indexOf(correct) };
-  });
-  quizIndex = 0;
-  quizPicked = null;
-  quizScore = 0;
-  quizPhase = "main";
-  render();
-}
-
-function quizHtml() {
-  if (quizPhase === "atur") {
-    return `<section aria-label="Kuis">
-      <h2 class="page">Kuis</h2>
-      <p class="small muted">Latihan cara baca dan arti. Hasilnya tersimpan di browser ini.</p>
-      <div class="segmented" role="tablist" aria-label="Level kuis">
-        ${DECKS.map(([id, label]) => `<button type="button" role="tab" aria-selected="${deck === id}" class="${deck === id ? "active" : ""}" data-action="deck" data-deck="${id}">${label}</button>`).join("")}
-      </div>
-      <div class="segmented" role="tablist" aria-label="Jenis soal">
-        ${[["campur", "Campur"], ["reading", "Cara baca"], ["meaning", "Arti"]].map(([id, label]) => `<button type="button" role="tab" aria-selected="${quizKind === id}" class="${quizKind === id ? "active" : ""}" data-action="quiz-kind" data-kind="${id}">${label}</button>`).join("")}
-      </div>
-      <div class="segmented" role="tablist" aria-label="Jumlah soal">
-        ${[5, 10, 15, 20].map((count) => `<button type="button" role="tab" aria-selected="${quizCount === count}" class="${quizCount === count ? "active" : ""}" data-action="quiz-count" data-count="${count}">${count} soal</button>`).join("")}
-      </div>
-      <button type="button" class="btn block" data-action="start-quiz" style="margin-top:1rem">Mulai kuis</button>
-    </section>`;
-  }
-  if (quizIndex >= quizQuestions.length) {
-    return `<section aria-label="Hasil kuis">
-      <h2 class="page">Hasil kuis</h2>
-      <div class="panel">
-        <p style="margin:0;font-size:1.25rem;font-weight:700">Benar ${quizScore} dari ${quizQuestions.length}</p>
-        <p class="small muted">Hasil ini sudah tersimpan di tab Progres.</p>
-        <div class="actions-row">
-          <button type="button" class="btn" data-action="quiz-again">Kuis lagi</button>
-          <button type="button" class="btn secondary" data-action="goto" data-tab="progres">Lihat progres</button>
-        </div>
-      </div>
-    </section>`;
-  }
-  const question = quizQuestions[quizIndex];
-  return `<section aria-label="Kuis" style="display:flex;flex-direction:column;flex:1;min-height:0">
-    <p class="small muted" style="margin:0.6rem 0 0">Soal ${quizIndex + 1} dari ${quizQuestions.length} · skor ${quizScore}</p>
-    <div class="bar"><span class="hafal" style="width:${(quizIndex / quizQuestions.length) * 100}%"></span></div>
-    <div class="panel" style="text-align:center;padding:2rem 1rem">
-      <p class="card-word" style="font-size:3rem;margin:0">${esc(question.card.word)}</p>
-      <p class="muted" style="margin:0.75rem 0 0">${question.kind === "reading" ? "Apa cara bacanya?" : "Apa artinya?"}</p>
-    </div>
-    <div>
-      ${question.options.map((option, index) => {
-        let cls = "quiz-option";
-        if (quizPicked !== null && index === question.answerIndex) cls += " correct";
-        else if (quizPicked === index) cls += " wrong";
-        return `<button type="button" class="${cls}" data-action="quiz-pick" data-index="${index}" ${quizPicked !== null ? "disabled" : ""}>${esc(option)}</button>`;
-      }).join("")}
-    </div>
-    ${quizPicked !== null ? `
-      <p class="small" role="status" style="margin-top:0.75rem">
-        ${quizPicked === question.answerIndex ? "Benar." : "Belum tepat."}
-        ${esc(question.card.word)} dibaca ${esc(question.card.reading)}, artinya ${esc(question.card.meanings.join("; "))}.
-      </p>
-      <button type="button" class="btn block" data-action="quiz-next">${quizIndex + 1 >= quizQuestions.length ? "Lihat hasil" : "Soal berikutnya"}</button>` : ""}
-  </section>`;
-}
-
-function progressHtml(streak) {
-  const overall = countsFor(allWords());
-  const progress = progressByWord();
-  const hardest = allWords()
-    .filter((word) => {
-      const entry = progress.get(word.id);
-      return entry?.seen && (clampBox(entry.box) < 5 || entry.lastResult === "salah");
-    })
-    .sort((a, b) => {
-      const ea = progress.get(a.id);
-      const eb = progress.get(b.id);
-      const salahA = ea.lastResult === "salah" ? 0 : 1;
-      const salahB = eb.lastResult === "salah" ? 0 : 1;
-      return salahA - salahB || (eb.wrongCount ?? 0) - (ea.wrongCount ?? 0) || clampBox(ea.box) - clampBox(eb.box);
-    })
-    .slice(0, 12);
-  const quizTotal = snapshot.quiz.reduce((sum, entry) => sum + entry.total, 0);
-  const quizCorrect = snapshot.quiz.reduce((sum, entry) => sum + entry.correct, 0);
-  return `<section aria-label="Progres belajar">
-    <h2 class="page">Progres belajar</h2>
-    <div class="panel">
-      <p style="margin:0;font-weight:700">Keseluruhan</p>
-      ${segmentedBar(overall)}
-      <p class="small muted" style="margin:0.5rem 0 0">
-        ${overall.dipelajari.toLocaleString("id-ID")} sudah dipelajari ·
-        ${overall.hafal.toLocaleString("id-ID")} benar-benar hafal (box 5+) ·
-        ${overall.ragu.toLocaleString("id-ID")} masih dipelajari ·
-        ${overall.belum.toLocaleString("id-ID")} belum hafal ·
-        ${overall.baru.toLocaleString("id-ID")} belum pernah dilihat
-        dari ${overall.total.toLocaleString("id-ID")} kata${overall.akurasi !== null ? ` · akurasi jawaban ${overall.akurasi}%` : ""}${overall.jatuhTempo > 0 ? ` · ${overall.jatuhTempo.toLocaleString("id-ID")} jatuh tempo` : ""}
-      </p>
-    </div>
-    <form class="panel" data-form="daily-target">
-      <h3 style="margin:0;font-size:1rem">Target harian</h3>
-      <p class="small muted" style="margin:0.25rem 0 0">Jumlah kartu yang ingin kamu nilai setiap hari.</p>
-      <label class="field">Kartu per hari
-        <input class="text" type="number" inputmode="numeric" name="target" min="1" max="200" step="1" required value="${snapshot.dailyTarget}" aria-label="Target kartu per hari" />
-      </label>
-      ${targetError ? `<p class="error" role="alert">${esc(targetError)}</p>` : ""}
-      ${targetNotice ? `<p class="notice" role="status">${esc(targetNotice)}</p>` : ""}
-      <button type="submit" class="btn" style="margin-top:0.75rem">Simpan target</button>
-    </form>
-    <h3 style="margin:1.25rem 0 0;font-size:1rem">Per level</h3>
-    ${LEVELS.map((level) => {
-      const counts = countsFor(allWords().filter((word) => word.level === level && !word.isCustom));
-      const pct = counts.total ? Math.round((counts.hafal / counts.total) * 100) : 0;
-      return `<button type="button" class="level-row" data-action="start-study" data-deck="${level}" aria-label="Belajar level ${level}, ${counts.total} kata, ${pct} persen sudah hafal">
-        <span class="level-badge" aria-hidden="true" style="color:var(--level-${level.toLowerCase()});background:color-mix(in srgb, var(--level-${level.toLowerCase()}) 16%, transparent)">${level}</span>
-        <span class="grow">
-          ${segmentedBar(counts)}
-          <span class="compact-level-sub" style="display:block">${counts.hafal.toLocaleString("id-ID")} hafal · ${counts.dipelajari.toLocaleString("id-ID")} dipelajari dari ${counts.total.toLocaleString("id-ID")} kata</span>
-        </span>
-        <span class="level-percent" style="color:var(--level-${level.toLowerCase()})">${pct}%</span>
-      </button>`;
-    }).join("")}
-    <div class="panel">
-      <p style="margin:0;font-weight:700">Kuis</p>
-      <p class="small muted" style="margin:0.4rem 0 0">
-        ${snapshot.quiz.length === 0 ? "Belum ada hasil kuis tersimpan." : `${snapshot.quiz.length} sesi · benar ${quizCorrect} dari ${quizTotal} soal (${quizTotal ? Math.round((quizCorrect / quizTotal) * 100) : 0}%)`}
-      </p>
-    </div>
-    ${hardest.length ? `<div class="panel"><p style="margin:0;font-weight:700">Paling perlu diulang</p>
-      ${hardest.map((word) => { const entry = progress.get(word.id); return `<p class="small" style="margin:0.5rem 0 0"><span class="status-dot dot-${derivedStatus(entry)}"></span><strong>${esc(word.word)}</strong> · ${esc(word.reading)} · ${esc(word.meanings.join("; "))} · box ${clampBox(entry.box)} · salah ${entry.wrongCount ?? 0} kali</p>`; }).join("")}
-      <button type="button" class="btn secondary" data-action="start-study" data-deck="ulang" style="margin-top:0.75rem">Ulangi yang sulit</button></div>` : ""}
-    <footer class="attribution">
-      Daftar kata, cara baca, dan contoh kalimat dari OpenJLPT (berdasarkan JMdict dan Tatoeba), lisensi CC BY-SA 4.0.
-      Arti bahasa Indonesia diterjemahkan dan diaudit untuk aplikasi ini. Level JLPT adalah perkiraan komunitas,
-      karena JLPT tidak menerbitkan daftar kata resmi. Font Noto Sans JP dari Google Fonts.
-    </footer>
-  </section>`;
-}
-
-// ---------- Peristiwa ----------
-
-function bindEvents() {
-  root.querySelectorAll("[data-action]").forEach((element) => {
-    element.addEventListener("click", (event) => {
-      const action = element.dataset.action;
-      if (action === "speak") event.stopPropagation();
-      void handleAction(action, element, event);
-    });
-    if (element.getAttribute("role") === "button") {
-      element.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          void handleAction(element.dataset.action, element, event);
-        }
-      });
-    }
-  });
-  root.querySelectorAll("[data-input='list-query']").forEach((input) => {
-    input.addEventListener("input", () => {
-      listQuery = input.value;
-      listLimit = 50;
-      const start = input.selectionStart;
-      render();
-      const next = root.querySelector("[data-input='list-query']");
-      if (next) {
-        next.focus();
-        next.setSelectionRange(start, start);
-      }
-    });
-  });
-  root.querySelectorAll("form[data-form]").forEach((form) => {
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      void handleForm(form);
-    });
-  });
-}
-
-/* Urutan anti-bocor yang sama dengan web utama: sembunyikan sisi
-   belakang dan reset ke depan tanpa transisi, lukis keadaan aman itu,
-   baru ganti data kartu, lalu lepas penanda reset pada frame berikutnya. */
-function advanceStudy() {
-  if (studyAdvancing) return;
-  studyAdvancing = true;
-  studyResetting = true;
-  flipped = false;
-  const token = ++studyAdvanceToken;
-  render();
-  requestAnimationFrame(() => {
-    if (token !== studyAdvanceToken) return;
-    requestAnimationFrame(() => {
-      if (token !== studyAdvanceToken) return;
-      studyIndex += 1;
-      render();
-      requestAnimationFrame(() => {
-        if (token !== studyAdvanceToken) return;
-        studyAdvancing = false;
-        studyResetting = false;
-        render();
-      });
-    });
-  });
-}
-
-async function handleAction(action, element) {
-  switch (action) {
-    case "streak-explain":
-      streakExplainOpen = true;
-      render();
-      break;
-    case "streak-explain-close":
-      streakExplainOpen = false;
-      render();
-      break;
-    case "goto":
-      streakExplainOpen = false;
-      tab = element.dataset.tab;
-      render();
-      break;
-    case "deck":
-      deck = element.dataset.deck;
-      if (tab === "belajar") startStudy(deck);
-      else render();
-      break;
-    case "toggle-furigana":
-      furigana = !furigana;
-      render();
-      break;
-    case "start-study":
-      startStudy(element.dataset.deck);
-      break;
-    case "flip":
-      if (studyAdvancing) break;
-      flipped = !flipped;
-      render();
-      break;
-    case "skip":
-      advanceStudy();
-      break;
-    case "mark": {
-      if (studyAdvancing) break;
-      const card = studyQueue[studyIndex];
-      if (card) {
-        markWord(card.id, element.dataset.status);
-        studyStats[element.dataset.status] += 1;
-      }
-      advanceStudy();
-      break;
-    }
-    case "speak":
-      speak(element.dataset.text);
-      break;
-    case "list-status":
-      listStatus = element.dataset.status;
-      listLimit = 50;
-      render();
-      break;
-    case "list-more":
-      listLimit += 50;
-      render();
-      break;
-    case "expand":
-      expandedId = expandedId === element.dataset.id ? null : element.dataset.id;
-      render();
-      break;
-    case "toggle-add":
-      showAddForm = !showAddForm;
-      render();
-      break;
-    case "mark-word":
-      markWord(element.dataset.id, element.dataset.status);
-      render();
-      break;
-    case "delete-word":
-      snapshot.customWords = snapshot.customWords.filter(
-        (word) => word.id !== element.dataset.id,
-      );
-      snapshot.progress = snapshot.progress.filter(
-        (entry) => entry.wordId !== element.dataset.id,
-      );
-      saveLocal();
-      render();
-      break;
-    case "quiz-kind":
-      quizKind = element.dataset.kind;
-      render();
-      break;
-    case "quiz-count":
-      quizCount = Number(element.dataset.count);
-      render();
-      break;
-    case "start-quiz":
-      startQuiz();
-      break;
-    case "quiz-again":
-      quizPhase = "atur";
-      render();
-      break;
-    case "quiz-pick": {
-      if (quizPicked !== null) break;
-      const index = Number(element.dataset.index);
-      quizPicked = index;
-      const correct = index === quizQuestions[quizIndex].answerIndex;
-      if (correct) quizScore += 1;
-      markWord(quizQuestions[quizIndex].card.id, correct ? "hafal" : "belum");
-      render();
-      break;
-    }
-    case "quiz-next":
-      quizIndex += 1;
-      quizPicked = null;
-      if (quizIndex >= quizQuestions.length) {
-        snapshot.quiz.push({
-          deck,
-          total: quizQuestions.length,
-          correct: quizScore,
-          createdAt: new Date().toISOString(),
-        });
-        recordStudyDay(0);
-        saveLocal();
-      }
-      render();
-      break;
-  }
-}
-
-async function handleForm(form) {
-  const data = Object.fromEntries(new FormData(form));
-  if (form.dataset.form === "add-word") {
-    snapshot.customWords.push({
-      id: `custom-${crypto.randomUUID()}`,
-      word: String(data.word).trim(),
-      reading: String(data.reading).trim(),
-      romaji: String(data.romaji ?? "").trim(),
-      meaning: String(data.meaning).trim(),
-      level: String(data.level),
-      exampleJa: String(data.example ?? "").trim() || null,
-      sortOrder: 100000 + snapshot.customWords.length,
-    });
-    showAddForm = false;
+    const questions = quizRows.reduce((total, row) => total + (row.total ?? 0), 0);
+    const correct = quizRows.reduce((total, row) => total + (row.correct ?? 0), 0);
+    const last = quizRows[0];
+    const streak = computeStreak();
     saveLocal();
-    render();
-    return;
-  }
-  if (form.dataset.form === "daily-target") {
-    const value = Number(data.target);
-    if (Number.isInteger(value) && value >= 1 && value <= 200) {
-      snapshot.dailyTarget = value;
-      saveLocal();
-      targetNotice = `Target harianmu sekarang ${value} kartu.`;
-      targetError = "";
-    } else {
-      targetError = "Target hariannya isi angka 1 sampai 200 ya.";
-      targetNotice = "";
-    }
-    render();
-    return;
-  }
+    const updatedTimes = snapshot.progress
+      .map((entry) => Date.parse(entry.updatedAt))
+      .filter((value) => Number.isFinite(value));
+    return {
+      totalWords,
+      customCount,
+      overall,
+      levels,
+      totalReviews: snapshot.progress.reduce(
+        (total, entry) => total + (entry.reviews ?? 0),
+        0,
+      ),
+      lastStudiedAt: updatedTimes.length
+        ? new Date(Math.max(...updatedTimes)).toISOString()
+        : null,
+      streak,
+      hardest,
+      quiz: {
+        sessions: quizRows.length,
+        questions,
+        correct,
+        accuracy: questions > 0 ? Math.round((correct / questions) * 100) : null,
+        last: last
+          ? {
+              deck: last.deck,
+              total: last.total,
+              correct: last.correct,
+              createdAt: last.createdAt,
+            }
+          : null,
+      },
+    };
+  },
 
-}
-
-// ---------- Mulai ----------
-
-async function init() {
-  try {
-    const response = await fetch("./vocab.json");
-    vocab = await response.json();
-  } catch {
-    root.innerHTML = `<main class="loading"><p>Kosakatanya belum berhasil dimuat. Periksa koneksimu, lalu muat ulang ya.</p></main>`;
-    return;
-  }
-  reconcileStreak();
-  render();
-}
-
-void init();
-
-// PWA: daftarkan service worker hanya di versi standalone ini supaya
-// aplikasi bisa diinstal dan dibuka offline. Progres tidak berubah.
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {
-      // Tanpa service worker aplikasi tetap jalan seperti biasa.
+  async recordQuizResult(args) {
+    snapshot.quiz.push({
+      deck: args.deck,
+      total: args.total,
+      correct: args.correct,
+      createdAt: new Date().toISOString(),
     });
+    recordStudyDay(0);
+    saveAndSync();
+    return { ok: true };
+  },
+
+  async populateVocab() {
+    await loadVocab();
+    return { inserted: 0, totalWords: vocabWords.length, error: null };
+  },
+
+  async auditTranslations() {
+    return { audited: 0, failed: 0, remaining: 0, categories: {} };
+  },
+
+  async translateVocab() {
+    return { translated: 0, remaining: 0, error: null };
+  },
+
+  async getDeck(args) {
+    await loadVocab();
+    const all = deckCards(args.deck);
+    const pool = args.deck === "ulang" ? all.filter(isHardCard) : all;
+    const now = Date.now();
+    const progress = progressByWord();
+    const ordered = shuffle(pool)
+      .sort(
+        (a, b) =>
+          Number(b.meanings.length > 0) - Number(a.meanings.length > 0),
+      )
+      .sort((a, b) =>
+        compareQueue(progress.get(a.id), progress.get(b.id), now),
+      );
+    return {
+      cards: ordered.slice(0, args.limit ?? 20),
+      poolSize: pool.length,
+    };
+  },
+
+  async markCard(args) {
+    const index = snapshot.progress.findIndex(
+      (entry) => entry.wordId === args.wordId,
+    );
+    const prev = index >= 0 ? snapshot.progress[index] : null;
+    const next = { wordId: args.wordId, ...gradeEntry(prev, args.status) };
+    if (index >= 0) snapshot.progress[index] = next;
+    else snapshot.progress.push(next);
+    recordStudyDay(1);
+    saveAndSync();
+    return {
+      ok: true,
+      box: next.box,
+      status: derivedStatus(next) ?? "ragu",
+      dueAt: next.dueAt,
+    };
+  },
+
+  async searchWords(args) {
+    await loadVocab();
+    const deck = args.deck ?? "campur";
+    const status = args.status ?? "semua";
+    const sort = args.sort ?? "urutan";
+    const query = String(args.query ?? "").trim().toLowerCase();
+    const progress = progressByWord();
+    let cards = deckCards(deck);
+    if (deck === "ulang") cards = cards.filter(isHardCard);
+    if (status === "baru") {
+      cards = cards.filter((card) => !card.seen);
+    } else if (status !== "semua") {
+      cards = cards.filter((card) => card.status === status);
+    }
+    if (query) {
+      cards = cards.filter((card) =>
+        [card.word, card.reading, card.romaji, ...card.meanings]
+          .join(" ")
+          .toLowerCase()
+          .includes(query),
+      );
+    }
+    const sortOrderOf = new Map(
+      allWords().map((word) => [word.id, word.sortOrder ?? 0]),
+    );
+    if (sort === "kata") {
+      cards.sort(
+        (a, b) =>
+          a.reading.localeCompare(b.reading, "ja") ||
+          (sortOrderOf.get(a.id) ?? 0) - (sortOrderOf.get(b.id) ?? 0),
+      );
+    } else if (sort === "sering") {
+      cards.sort(
+        (a, b) =>
+          b.reviews - a.reviews ||
+          (sortOrderOf.get(a.id) ?? 0) - (sortOrderOf.get(b.id) ?? 0),
+      );
+    } else if (sort === "terakhir") {
+      const updatedOf = (card) =>
+        Date.parse(progress.get(card.id)?.updatedAt) || 0;
+      cards.sort(
+        (a, b) =>
+          updatedOf(b) - updatedOf(a) ||
+          (sortOrderOf.get(a.id) ?? 0) - (sortOrderOf.get(b.id) ?? 0),
+      );
+    }
+    const offset = Math.max(0, Math.trunc(Number(args.offset) || 0));
+    const limit = Math.min(100, Math.max(1, Math.trunc(Number(args.limit) || 50)));
+    return { cards: cards.slice(offset, offset + limit), total: cards.length };
+  },
+
+  async addCustomWord(args) {
+    const word = String(args.word ?? "").trim();
+    const reading = String(args.reading ?? "").trim();
+    const meaning = String(args.meaning ?? "").trim();
+    if (!word) throw new Error("Kata Jepangnya isi dulu ya.");
+    if (!reading) throw new Error("Cara bacanya isi dulu ya.");
+    if (!meaning) throw new Error("Artinya isi dulu ya.");
+    const id = `custom-${crypto.randomUUID()}`;
+    const maxSort = Math.max(
+      0,
+      ...vocabWords.map((entry) => entry.sortOrder ?? 0),
+      ...snapshot.customWords.map((entry) => entry.sortOrder ?? 0),
+    );
+    snapshot.customWords.push({
+      id,
+      word,
+      reading,
+      romaji: String(args.romaji ?? "").trim(),
+      meaning,
+      level: LEVELS.includes(args.level) ? args.level : "N4",
+      exampleJa: String(args.example ?? "").trim() || null,
+      sortOrder: maxSort + 1,
+    });
+    saveAndSync();
+    return { id };
+  },
+
+  async deleteCustomWord(args) {
+    snapshot.customWords = snapshot.customWords.filter(
+      (word) => word.id !== args.id,
+    );
+    snapshot.progress = snapshot.progress.filter(
+      (entry) => entry.wordId !== args.id,
+    );
+    saveAndSync();
+    return { ok: true };
+  },
+
+  async getStrokeOrder(args) {
+    const kanji = [...String(args.kanji ?? "")][0] ?? "";
+    let cache = {};
+    try {
+      cache = JSON.parse(window.localStorage.getItem(STROKE_KEY) ?? "{}");
+    } catch {
+      cache = {};
+    }
+    if (cache[kanji]) return { kanji, ...cache[kanji] };
+    const code = (kanji.codePointAt(0) ?? 0).toString(16).padStart(5, "0");
+    let result = { found: false, strokes: [], numbers: [] };
+    try {
+      const response = await nativeFetch(
+        `https://cdn.jsdelivr.net/gh/KanjiVG/kanjivg@master/kanji/${code}.svg`,
+      );
+      if (response.ok) {
+        const svg = await response.text();
+        const strokes = [
+          ...svg.matchAll(/<path id="kvg:[0-9a-f]+-s(\d+)"[^>]* d="([^"]+)"/g),
+        ]
+          .map((match) => ({ order: Number(match[1]), d: match[2] ?? "" }))
+          .filter((match) => match.d.length > 0)
+          .sort((a, b) => a.order - b.order)
+          .map((match) => match.d);
+        const numbers = [
+          ...svg.matchAll(
+            /<text transform="matrix\(1 0 0 1 ([\d.]+) ([\d.]+)\)">(\d+)<\/text>/g,
+          ),
+        ]
+          .map((match) => ({
+            order: Number(match[3]),
+            x: Number(match[1]),
+            y: Number(match[2]),
+          }))
+          .sort((a, b) => a.order - b.order)
+          .map(({ x, y }) => ({ x, y }));
+        result = { found: strokes.length > 0, strokes, numbers };
+      }
+    } catch {
+      // Offline: detail kata tetap tampil tanpa urutan goresan.
+    }
+    cache[kanji] = result;
+    try {
+      window.localStorage.setItem(STROKE_KEY, JSON.stringify(cache));
+    } catch {
+      // Abaikan bila penyimpanan penuh.
+    }
+    return { kanji, ...result };
+  },
+
+  async getQuiz(args) {
+    await loadVocab();
+    const all = deckCards(args.deck);
+    const pool = args.deck === "ulang" ? all.filter(isHardCard) : all;
+    const usable = pool.filter((card) => card.meanings.length > 0);
+    const picked = shuffle(usable).slice(0, args.count ?? 10);
+    const questions = picked.map((card, index) => {
+      const kind =
+        (args.kind ?? "campur") === "campur"
+          ? index % 2 === 0
+            ? "reading"
+            : "meaning"
+          : args.kind;
+      const correct =
+        kind === "reading" ? card.reading : (card.meanings[0] ?? "");
+      const distractors = [];
+      for (const other of shuffle(usable)) {
+        if (distractors.length >= 3) break;
+        const value =
+          kind === "reading" ? other.reading : (other.meanings[0] ?? "");
+        if (value && value !== correct && !distractors.includes(value)) {
+          distractors.push(value);
+        }
+      }
+      const options = shuffle([correct, ...distractors]);
+      return {
+        wordId: card.id,
+        word: card.word,
+        level: card.level,
+        kind,
+        options,
+        answerIndex: options.indexOf(correct),
+        reading: card.reading,
+        meanings: card.meanings,
+      };
+    });
+    return { questions };
+  },
+};
+
+/* Panggilan aksi dari bundle diarahkan ke implementasi lokal di atas. */
+window.fetch = async (input, init) => {
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  let pathname = "";
+  try {
+    pathname = new URL(url, window.location.href).pathname;
+  } catch {
+    pathname = "";
+  }
+  if (method === "POST" && pathname.endsWith("/actions")) {
+    try {
+      const bodyText =
+        typeof init?.body === "string"
+          ? init.body
+          : input instanceof Request
+            ? await input.clone().text()
+            : "{}";
+      const body = JSON.parse(bodyText);
+      const handler = actions[body.action];
+      if (!handler) throw new Error(`Aksi ${body.action} tidak dikenal.`);
+      const data = await handler(body.args ?? {});
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    } catch (error) {
+      return new Response(
+        JSON.stringify({
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+  }
+  return nativeFetch(input, init);
+};
+
+/* ---------- Supabase Auth email dan sinkronisasi progres ----------
+   Tanpa SDK tambahan: memakai REST Auth dan PostgREST langsung.
+   Snapshot progres disimpan satu baris per pengguna di tabel
+   kotoba_progress (user_id, snapshot, updated_at) dengan RLS
+   auth.uid() = user_id. Kunci publishable aman ditaruh di client. */
+
+const supabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+let session = loadSession();
+let syncState = supabaseConfigured
+  ? session
+    ? "tersambung"
+    : "belum masuk"
+  : "belum dikonfigurasi";
+let syncTimer = null;
+let accountNotice = "";
+let accountError = "";
+let accountMode = "masuk"; // masuk | daftar | lupa | sandi-baru
+let accountOpen = false;
+let pendingRecovery = false;
+
+function loadSession() {
+  try {
+    const raw = window.localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.access_token || !parsed?.user?.id) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(next) {
+  session = next;
+  try {
+    if (next) window.localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+    else window.localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Abaikan bila penyimpanan tidak tersedia.
+  }
+  renderAuthChrome();
+  renderAccountView();
+}
+
+function authHeaders(extra = {}) {
+  return {
+    apikey: SUPABASE_PUBLISHABLE_KEY,
+    "content-type": "application/json",
+    ...extra,
+  };
+}
+
+function friendlyAuthError(message) {
+  const text = String(message ?? "").toLowerCase();
+  if (text.includes("invalid login credentials")) {
+    return "Email atau kata sandinya belum cocok. Coba periksa lagi ya.";
+  }
+  if (text.includes("email not confirmed")) {
+    return "Emailnya belum dikonfirmasi. Buka tautan konfirmasi di email kamu dulu ya.";
+  }
+  if (text.includes("already registered") || text.includes("already exists")) {
+    return "Email ini sudah terdaftar. Langsung masuk saja ya.";
+  }
+  if (text.includes("password should be") || text.includes("weak password")) {
+    return "Kata sandinya minimal 6 karakter ya.";
+  }
+  if (text.includes("rate limit") || text.includes("too many")) {
+    return "Terlalu sering mencoba. Tunggu sebentar, lalu coba lagi ya.";
+  }
+  if (text.includes("invalid email") || text.includes("unable to validate email")) {
+    return "Alamat emailnya sepertinya belum benar.";
+  }
+  return "Ada kendala jaringan atau server. Coba lagi sebentar ya.";
+}
+
+async function supabaseRequest(path, options = {}) {
+  const response = await nativeFetch(`${SUPABASE_URL}${path}`, options);
+  const text = await response.text();
+  let body = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    const message =
+      body?.msg ?? body?.message ?? body?.error_description ?? body?.error ?? text;
+    throw new Error(friendlyAuthError(message));
+  }
+  return body;
+}
+
+function redirectTarget() {
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+async function signUp(email, password) {
+  const body = await supabaseRequest(
+    `/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTarget())}`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ email, password }),
+    },
+  );
+  if (body?.access_token && body?.user) {
+    saveSession(body);
+    await pullMergePush();
+    return "masuk";
+  }
+  return "konfirmasi";
+}
+
+async function signIn(email, password) {
+  const body = await supabaseRequest("/auth/v1/token?grant_type=password", {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ email, password }),
+  });
+  saveSession(body);
+  await pullMergePush();
+  return "masuk";
+}
+
+async function requestPasswordReset(email) {
+  await supabaseRequest(
+    `/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTarget())}`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ email }),
+    },
+  );
+}
+
+async function updatePassword(password) {
+  await ensureFreshSession();
+  await supabaseRequest("/auth/v1/user", {
+    method: "PUT",
+    headers: authHeaders({
+      authorization: `Bearer ${session.access_token}`,
+    }),
+    body: JSON.stringify({ password }),
   });
 }
+
+async function signOut() {
+  const token = session?.access_token;
+  saveSession(null);
+  syncState = "belum masuk";
+  if (token) {
+    try {
+      await nativeFetch(`${SUPABASE_URL}/auth/v1/logout`, {
+        method: "POST",
+        headers: authHeaders({ authorization: `Bearer ${token}` }),
+      });
+    } catch {
+      // Sesi lokal sudah dibersihkan, itu yang penting.
+    }
+  }
+}
+
+async function ensureFreshSession() {
+  if (!session) throw new Error("Belum masuk.");
+  const expiresAt = (session.expires_at ?? 0) * 1000;
+  if (expiresAt && expiresAt - Date.now() > 60000) return session;
+  if (!session.refresh_token) return session;
+  const body = await supabaseRequest("/auth/v1/token?grant_type=refresh_token", {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ refresh_token: session.refresh_token }),
+  });
+  saveSession(body);
+  return session;
+}
+
+/* Tautan konfirmasi email dan lupa kata sandi kembali ke halaman ini
+   dengan token di fragment URL. Ambil sesinya, lalu bersihkan URL. */
+function consumeAuthCallback() {
+  if (!window.location.hash.includes("access_token=")) return;
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  const accessToken = params.get("access_token");
+  const refreshToken = params.get("refresh_token");
+  const type = params.get("type");
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${window.location.search}`,
+  );
+  if (!accessToken) return;
+  pendingRecovery = type === "recovery";
+  accountNotice =
+    type === "recovery"
+      ? "Buat kata sandi baru untuk akun kamu ya."
+      : "Email berhasil dikonfirmasi. Kamu sudah masuk.";
+  void (async () => {
+    try {
+      const user = await supabaseRequest("/auth/v1/user", {
+        headers: authHeaders({ authorization: `Bearer ${accessToken}` }),
+      });
+      saveSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+        expires_at:
+          Math.floor(Date.now() / 1000) +
+          Number(params.get("expires_in") ?? 3600),
+        user,
+      });
+      if (pendingRecovery) {
+        accountMode = "sandi-baru";
+        openAccountView();
+      } else {
+        await pullMergePush();
+        window.location.reload();
+      }
+    } catch {
+      accountError = "Tautan emailnya sudah kedaluwarsa. Minta tautan baru ya.";
+      openAccountView();
+    }
+  })();
+}
+
+/* Gabung progres lokal dan server tanpa membuang salah satunya:
+   per kata ambil entri yang paling baru dinilai, hari belajar digabung,
+   kata sendiri digabung per id, hasil kuis digabung tanpa duplikat. */
+function mergeSnapshots(local, remote) {
+  const a = normalizeSnapshot(local);
+  const b = normalizeSnapshot(remote);
+  const progress = new Map();
+  for (const entry of [...b.progress, ...a.progress]) {
+    const existing = progress.get(entry.wordId);
+    if (!existing) {
+      progress.set(entry.wordId, entry);
+      continue;
+    }
+    const timeExisting = Date.parse(existing.updatedAt) || 0;
+    const timeEntry = Date.parse(entry.updatedAt) || 0;
+    if (
+      timeEntry > timeExisting ||
+      (timeEntry === timeExisting &&
+        (entry.reviews ?? 0) > (existing.reviews ?? 0))
+    ) {
+      progress.set(entry.wordId, entry);
+    }
+  }
+  const studyDays = new Map();
+  for (const entry of [...b.studyDays, ...a.studyDays]) {
+    const existing = studyDays.get(entry.day);
+    if (!existing) {
+      studyDays.set(entry.day, { ...entry });
+      continue;
+    }
+    existing.cards = Math.max(existing.cards, entry.cards);
+    existing.frozen = existing.frozen && entry.frozen;
+  }
+  const customWords = new Map();
+  for (const word of [...b.customWords, ...a.customWords]) {
+    customWords.set(word.id, word);
+  }
+  const quizSeen = new Set();
+  const quiz = [];
+  for (const entry of [...b.quiz, ...a.quiz]) {
+    const key = `${entry.createdAt}|${entry.deck}|${entry.total}|${entry.correct}`;
+    if (quizSeen.has(key)) continue;
+    quizSeen.add(key);
+    quiz.push(entry);
+  }
+  quiz.sort((x, y) =>
+    String(x.createdAt ?? "").localeCompare(String(y.createdAt ?? "")),
+  );
+  const localNewer =
+    (Date.parse(a.updatedAt) || 0) >= (Date.parse(b.updatedAt) || 0);
+  return normalizeSnapshot({
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    dailyTarget: localNewer ? a.dailyTarget : b.dailyTarget,
+    progress: [...progress.values()],
+    studyDays: [...studyDays.values()],
+    streak: {
+      freezeBalance: Math.max(a.streak.freezeBalance, b.streak.freezeBalance),
+      freezeAwardsGranted: Math.max(
+        a.streak.freezeAwardsGranted,
+        b.streak.freezeAwardsGranted,
+      ),
+      freezesUsed: Math.max(a.streak.freezesUsed, b.streak.freezesUsed),
+      lastFreezeDay:
+        [a.streak.lastFreezeDay, b.streak.lastFreezeDay]
+          .filter(Boolean)
+          .sort()
+          .at(-1) ?? null,
+    },
+    quiz,
+    customWords: [...customWords.values()],
+  });
+}
+
+async function fetchRemoteSnapshot() {
+  await ensureFreshSession();
+  const rows = await supabaseRequest(
+    `/rest/v1/kotoba_progress?select=snapshot,updated_at&user_id=eq.${encodeURIComponent(session.user.id)}`,
+    {
+      headers: authHeaders({
+        authorization: `Bearer ${session.access_token}`,
+      }),
+    },
+  );
+  return Array.isArray(rows) && rows[0]?.snapshot ? rows[0].snapshot : null;
+}
+
+async function pushSnapshot() {
+  if (!supabaseConfigured || !session) return;
+  await ensureFreshSession();
+  syncState = "menyinkronkan";
+  renderAccountView();
+  await supabaseRequest("/rest/v1/kotoba_progress?on_conflict=user_id", {
+    method: "POST",
+    headers: authHeaders({
+      authorization: `Bearer ${session.access_token}`,
+      prefer: "resolution=merge-duplicates,return=minimal",
+    }),
+    body: JSON.stringify({
+      user_id: session.user.id,
+      snapshot,
+      updated_at: new Date().toISOString(),
+    }),
+  });
+  syncState = "tersinkron";
+  renderAccountView();
+}
+
+async function pullMergePush() {
+  if (!supabaseConfigured || !session) return false;
+  try {
+    syncState = "menyinkronkan";
+    const remote = await fetchRemoteSnapshot();
+    if (remote) {
+      snapshot = mergeSnapshots(snapshot, remote);
+      reconcileStreak();
+      saveLocal();
+    }
+    await pushSnapshot();
+    return Boolean(remote);
+  } catch {
+    syncState = "sinkron tertunda, progres lokal tetap aman";
+    renderAccountView();
+    return false;
+  }
+}
+
+function scheduleSyncPush() {
+  if (!supabaseConfigured || !session) return;
+  window.clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => {
+    void pushSnapshot().catch(() => {
+      syncState = "sinkron tertunda, progres lokal tetap aman";
+      renderAccountView();
+    });
+  }, 800);
+}
+
+/* ---------- Tombol Masuk, tab Akun, dan layar akun ----------
+   Gaya mengikuti token tema Muse yang sama (warna, radius, font),
+   disuntikkan ke header dan navigasi bawah bundle. */
+
+function escHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+const accountIconPaths = [
+  "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+  "M4 20c1.5-3.2 4.4-4.8 8-4.8s6.5 1.6 8 4.8",
+];
+
+function ensureAuthChrome() {
+  if (!document.getElementById("kotoba-auth-style")) {
+    const style = document.createElement("style");
+    style.id = "kotoba-auth-style";
+    style.textContent =
+      "body.kotoba-account-open nav[aria-label='Navigasi utama'] button:not(#kotoba-account-tab){color:var(--dim2)!important;font-weight:500!important}" +
+      "body.kotoba-account-open nav[aria-label='Navigasi utama'] button:not(#kotoba-account-tab)>span[aria-hidden]{background:transparent!important;opacity:0.75!important}" +
+      "body.kotoba-account-open nav[aria-label='Navigasi utama'] button:not(#kotoba-account-tab):has(>span+span)>span:first-child{display:none!important}";
+    document.head.appendChild(style);
+  }
+  const header = document.querySelector("header");
+  if (header && !document.getElementById("kotoba-auth-button")) {
+    const button = document.createElement("button");
+    button.id = "kotoba-auth-button";
+    button.type = "button";
+    button.addEventListener("click", () => openAccountView());
+    header.appendChild(button);
+  }
+  const navGrid = document.querySelector(
+    'nav[aria-label="Navigasi utama"] > div',
+  );
+  if (navGrid && !document.getElementById("kotoba-account-tab")) {
+    navGrid.style.gridTemplateColumns = "repeat(6, 1fr)";
+    for (const other of navGrid.querySelectorAll("button")) {
+      if (!other.dataset.kotobaBound) {
+        other.dataset.kotobaBound = "1";
+        other.addEventListener("click", () => closeAccountView());
+      }
+    }
+    const tab = document.createElement("button");
+    tab.id = "kotoba-account-tab";
+    tab.type = "button";
+    tab.setAttribute("aria-label", "Akun");
+    tab.innerHTML = `
+      <span aria-hidden="true" data-account-icon style="display:flex;align-items:center;justify-content:center;border-radius:999px;padding:0.125rem 0.75rem;color:var(--accent)">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${accountIconPaths.map((d) => `<path d="${d}"/>`).join("")}</svg>
+      </span>
+      Akun`;
+    tab.addEventListener("click", () => openAccountView());
+    navGrid.appendChild(tab);
+  }
+  renderAuthChrome();
+}
+
+function renderAuthChrome() {
+  const button = document.getElementById("kotoba-auth-button");
+  if (button) {
+    const loggedIn = Boolean(session);
+    const label = loggedIn ? "Akun" : "Masuk";
+    if (button.textContent !== label) button.textContent = label;
+    button.setAttribute(
+      "aria-label",
+      loggedIn
+        ? `Akun ${session.user.email ?? ""}, ketuk untuk membuka profil`
+        : "Masuk dengan email",
+    );
+    button.style.cssText = loggedIn
+      ? "display:flex;height:2.75rem;min-height:2.75rem;flex:none;align-items:center;justify-content:center;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--dim);padding:0 0.65rem;font-size:0.8125rem;font-weight:700"
+      : "display:flex;height:2.75rem;min-height:2.75rem;flex:none;align-items:center;justify-content:center;border-radius:999px;border:1px solid transparent;background:var(--primary-from);color:#ffffff;padding:0 0.65rem;font-size:0.8125rem;font-weight:700;box-shadow:var(--primary-shadow)";
+  }
+  const tab = document.getElementById("kotoba-account-tab");
+  if (tab) {
+    tab.setAttribute("aria-pressed", accountOpen ? "true" : "false");
+    if (accountOpen) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+    tab.style.cssText = `position:relative;display:flex;min-height:3.5rem;flex-direction:column;align-items:center;justify-content:center;gap:0.25rem;padding:0.375rem 0.25rem;font-size:0.6875rem;line-height:1;background:transparent;border:0;color:${accountOpen ? "var(--accent)" : "var(--dim2)"};font-weight:${accountOpen ? "700" : "500"}`;
+    const icon = tab.querySelector("[data-account-icon]");
+    if (icon) {
+      icon.style.background = accountOpen
+        ? "color-mix(in srgb, var(--accent) 18%, transparent)"
+        : "transparent";
+      icon.style.opacity = accountOpen ? "1" : "0.75";
+    }
+  }
+}
+
+function accountOverlay() {
+  let overlay = document.getElementById("kotoba-account-view");
+  if (!overlay) {
+    overlay = document.createElement("section");
+    overlay.id = "kotoba-account-view";
+    overlay.setAttribute("aria-label", "Akun");
+    overlay.style.cssText =
+      "position:fixed;z-index:30;display:none;overflow-y:auto;background:var(--bg);color:var(--text)";
+    document.body.appendChild(overlay);
+  }
+  return overlay;
+}
+
+function positionAccountView() {
+  const overlay = accountOverlay();
+  const header = document.querySelector("header");
+  const nav = document.querySelector('nav[aria-label="Navigasi utama"]');
+  const headerRect = header?.getBoundingClientRect();
+  const navRect = nav?.getBoundingClientRect();
+  const width = Math.min(window.innerWidth, 44 * 16);
+  overlay.style.top = `${headerRect ? headerRect.bottom : 0}px`;
+  overlay.style.bottom = `${navRect ? window.innerHeight - navRect.top : 0}px`;
+  overlay.style.left = `${(window.innerWidth - width) / 2}px`;
+  overlay.style.width = `${width}px`;
+}
+
+function openAccountView() {
+  accountOpen = true;
+  document.body.classList.add("kotoba-account-open");
+  const overlay = accountOverlay();
+  overlay.style.display = "block";
+  positionAccountView();
+  renderAccountView();
+  renderAuthChrome();
+}
+
+function closeAccountView() {
+  if (!accountOpen) return;
+  accountOpen = false;
+  document.body.classList.remove("kotoba-account-open");
+  accountOverlay().style.display = "none";
+  renderAuthChrome();
+}
+
+const inputStyle =
+  "width:100%;min-height:3rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface);color:var(--text);padding:0.625rem 0.85rem;font-size:1rem;box-sizing:border-box";
+const primaryButtonStyle =
+  "width:100%;min-height:3.25rem;border-radius:var(--radius);border:1px solid transparent;background:var(--primary-from);color:#ffffff;padding:0.75rem 1.25rem;font-size:1rem;font-weight:600;box-shadow:var(--primary-shadow)";
+const secondaryButtonStyle =
+  "width:100%;min-height:3.25rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface);color:var(--dim);padding:0.75rem 1.25rem;font-size:1rem;font-weight:600";
+const labelStyle =
+  "display:block;font-size:0.875rem;font-weight:600;margin-top:1rem";
+const linkButtonStyle =
+  "background:transparent;border:0;color:var(--accent);font-size:0.875rem;font-weight:700;padding:0.5rem 0.25rem;min-height:2.75rem";
+
+function renderAccountView() {
+  const overlay = document.getElementById("kotoba-account-view");
+  if (!overlay || !accountOpen) return;
+  positionAccountView();
+  const email = session?.user?.email ?? "";
+  let body = "";
+  if (!supabaseConfigured) {
+    body = `
+      <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
+        <p style="margin:0;font-weight:700">Login email sedang disiapkan</p>
+        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">Progres kamu tetap tersimpan aman di browser ini. Begitu login aktif, progres lokal akan digabung ke akun kamu tanpa hilang.</p>
+      </div>`;
+  } else if (session && accountMode !== "sandi-baru") {
+    body = `
+      <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
+        <p style="margin:0;font-size:0.8125rem;color:var(--dim)">Masuk sebagai</p>
+        <p style="margin:0.2rem 0 0;font-size:1.0625rem;font-weight:700;overflow-wrap:anywhere">${escHtml(email)}</p>
+        <p style="margin:0.75rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">Status sinkronisasi: <strong style="color:var(--text)">${escHtml(syncState)}</strong>. Progres hafalan, streak, kata sendiri, dan hasil kuis tersimpan di akun ini dan tetap bisa dipakai offline.</p>
+        <button type="button" data-account-action="sync-now" style="${secondaryButtonStyle};margin-top:1rem">Sinkronkan sekarang</button>
+        <button type="button" data-account-action="sign-out" style="${secondaryButtonStyle};margin-top:0.6rem;color:var(--bad)">Keluar</button>
+      </div>`;
+  } else if (accountMode === "sandi-baru") {
+    body = `
+      <form data-account-form="sandi-baru" style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
+        <p style="margin:0;font-weight:700">Kata sandi baru</p>
+        <label style="${labelStyle}">Kata sandi baru
+          <input name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Minimal 6 karakter" style="${inputStyle};margin-top:0.35rem" />
+        </label>
+        <button type="submit" style="${primaryButtonStyle};margin-top:1.1rem">Simpan kata sandi</button>
+      </form>`;
+  } else if (accountMode === "lupa") {
+    body = `
+      <form data-account-form="lupa" style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
+        <p style="margin:0;font-weight:700">Lupa kata sandi</p>
+        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">Kami kirim tautan untuk membuat kata sandi baru ke email kamu.</p>
+        <label style="${labelStyle}">Email
+          <input name="email" type="email" required autocomplete="email" placeholder="nama@email.com" style="${inputStyle};margin-top:0.35rem" />
+        </label>
+        <button type="submit" style="${primaryButtonStyle};margin-top:1.1rem">Kirim tautan</button>
+        <button type="button" data-account-action="mode-masuk" style="${linkButtonStyle}">Kembali masuk</button>
+      </form>`;
+  } else {
+    const daftar = accountMode === "daftar";
+    body = `
+      <div style="display:flex;gap:0.25rem;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:0.25rem;margin-top:0.75rem" role="tablist" aria-label="Masuk atau daftar">
+        <button type="button" role="tab" aria-selected="${!daftar}" data-account-action="mode-masuk" style="flex:1;min-height:2.75rem;border:0;border-radius:calc(var(--radius) - 4px);font-weight:700;font-size:0.875rem;background:${daftar ? "transparent" : "var(--primary-from)"};color:${daftar ? "var(--dim)" : "#ffffff"}">Masuk</button>
+        <button type="button" role="tab" aria-selected="${daftar}" data-account-action="mode-daftar" style="flex:1;min-height:2.75rem;border:0;border-radius:calc(var(--radius) - 4px);font-weight:700;font-size:0.875rem;background:${daftar ? "var(--primary-from)" : "transparent"};color:${daftar ? "#ffffff" : "var(--dim)"}">Daftar</button>
+      </div>
+      <form data-account-form="${daftar ? "daftar" : "masuk"}" style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
+        <p style="margin:0;font-weight:700">${daftar ? "Buat akun" : "Masuk dengan email"}</p>
+        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">${daftar ? "Setelah daftar, konfirmasi email yang kami kirim. Progres di browser ini akan digabung ke akun kamu." : "Progres kamu akan tersinkron antarperangkat dan tetap aman di browser ini."}</p>
+        <label style="${labelStyle}">Email
+          <input name="email" type="email" required autocomplete="email" placeholder="nama@email.com" style="${inputStyle};margin-top:0.35rem" />
+        </label>
+        <label style="${labelStyle}">Kata sandi
+          <input name="password" type="password" required minlength="6" autocomplete="${daftar ? "new-password" : "current-password"}" placeholder="Minimal 6 karakter" style="${inputStyle};margin-top:0.35rem" />
+        </label>
+        <button type="submit" style="${primaryButtonStyle};margin-top:1.1rem">${daftar ? "Daftar" : "Masuk"}</button>
+        ${daftar ? "" : `<button type="button" data-account-action="mode-lupa" style="${linkButtonStyle}">Lupa kata sandi?</button>`}
+      </form>`;
+  }
+  overlay.innerHTML = `
+    <div style="padding:0.5rem ${window.innerWidth >= 640 ? "1.5rem" : "1rem"} 1.5rem">
+      <h2 style="font-size:1.375rem;margin:0.5rem 0 0">Akun</h2>
+      ${accountNotice ? `<p role="status" style="margin:0.75rem 0 0;font-size:0.875rem;font-weight:600;line-height:1.6;color:var(--good)">${escHtml(accountNotice)}</p>` : ""}
+      ${accountError ? `<p role="alert" style="margin:0.75rem 0 0;font-size:0.875rem;font-weight:600;line-height:1.6;color:var(--bad)">${escHtml(accountError)}</p>` : ""}
+      ${body}
+    </div>`;
+  bindAccountView(overlay);
+}
+
+function bindAccountView(overlay) {
+  for (const button of overlay.querySelectorAll("[data-account-action]")) {
+    button.addEventListener("click", async () => {
+      const action = button.dataset.accountAction;
+      accountError = "";
+      if (action === "mode-masuk") accountMode = "masuk";
+      if (action === "mode-daftar") accountMode = "daftar";
+      if (action === "mode-lupa") accountMode = "lupa";
+      if (action === "sync-now") {
+        button.disabled = true;
+        await pullMergePush();
+        accountNotice = "Progres sudah disinkronkan.";
+        window.location.reload();
+        return;
+      }
+      if (action === "sign-out") {
+        await signOut();
+        accountMode = "masuk";
+        accountNotice = "Kamu sudah keluar. Progres lokal di browser ini tetap ada.";
+      }
+      renderAccountView();
+      renderAuthChrome();
+    });
+  }
+  const form = overlay.querySelector("[data-account-form]");
+  if (form) {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(form);
+      const email = String(data.get("email") ?? "").trim();
+      const password = String(data.get("password") ?? "");
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      accountError = "";
+      accountNotice = "";
+      try {
+        if (form.dataset.accountForm === "daftar") {
+          const result = await signUp(email, password);
+          if (result === "konfirmasi") {
+            accountMode = "masuk";
+            accountNotice =
+              "Akun dibuat. Buka email kamu dan ketuk tautan konfirmasinya, lalu masuk di sini ya.";
+            renderAccountView();
+          } else {
+            window.location.reload();
+          }
+        } else if (form.dataset.accountForm === "masuk") {
+          await signIn(email, password);
+          window.location.reload();
+        } else if (form.dataset.accountForm === "lupa") {
+          await requestPasswordReset(email);
+          accountMode = "masuk";
+          accountNotice =
+            "Kalau emailnya terdaftar, tautan kata sandi baru sudah dikirim. Periksa kotak masuk ya.";
+          renderAccountView();
+        } else if (form.dataset.accountForm === "sandi-baru") {
+          await updatePassword(password);
+          pendingRecovery = false;
+          accountMode = "masuk";
+          accountNotice = "Kata sandi berhasil diganti. Kamu sudah masuk.";
+          await pullMergePush();
+          window.location.reload();
+        }
+      } catch (error) {
+        accountError =
+          error instanceof Error ? error.message : friendlyAuthError(error);
+        renderAccountView();
+      } finally {
+        if (submit) submit.disabled = false;
+      }
+    });
+  }
+}
+
+window.addEventListener("resize", () => {
+  if (accountOpen) positionAccountView();
+});
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeAccountView();
+});
+
+/* ---------- Mulai ---------- */
+
+async function boot() {
+  consumeAuthCallback();
+  // Muat kosakata dan gabung progres akun dulu (dengan batas waktu)
+  // supaya tampilan pertama sudah memakai progres terbaru.
+  const jobs = [loadVocab().catch(() => [])];
+  if (supabaseConfigured && session && !pendingRecovery) {
+    jobs.push(pullMergePush());
+  }
+  await Promise.race([
+    Promise.all(jobs),
+    new Promise((resolve) => window.setTimeout(resolve, 3500)),
+  ]);
+  const bundle = document.createElement("script");
+  bundle.type = "module";
+  bundle.src = "./bundle.js?v=2";
+  document.body.appendChild(bundle);
+
+  const observer = new MutationObserver(() => ensureAuthChrome());
+  observer.observe(document.body, { childList: true, subtree: true });
+  ensureAuthChrome();
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {
+        // Tanpa service worker aplikasi tetap jalan seperti biasa.
+      });
+    });
+  }
+}
+
+void boot();

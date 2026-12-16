@@ -3,12 +3,13 @@
    sudah terinstal tetap bisa dibuka dan dipakai tanpa koneksi.
    Progres tetap di localStorage dan tidak disentuh service worker. */
 
-const CACHE = "kotoba-pwa-v1";
+const CACHE = "kotoba-pwa-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  "./styles.css?v=2",
+  "./app.js?v=2",
+  "./bundle.js?v=2",
   "./vocab.json",
   "./manifest.webmanifest",
   "./icon.svg",
@@ -72,7 +73,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Font Google Fonts dan aset lintas origin lain: cache-first.
+  // Hanya font Google Fonts yang di-cache lintas origin. API Supabase
+  // dan permintaan lintas origin lain selalu langsung ke jaringan.
+  if (
+    url.hostname !== "fonts.googleapis.com" &&
+    url.hostname !== "fonts.gstatic.com"
+  ) {
+    return;
+  }
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(request);
