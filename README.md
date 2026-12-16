@@ -39,8 +39,19 @@ Struktur repository siap disajikan GitHub Pages dari branch `main`, folder
     ├── index.html
     ├── app.js
     ├── styles.css
-    └── vocab.json
+    ├── vocab.json
+    ├── manifest.webmanifest
+    ├── sw.js
+    ├── icon.svg
+    └── icon-maskable.svg
 ```
+
+Versi ini juga PWA: ada `manifest.webmanifest` dan service worker
+(`sw.js`) yang menyimpan app shell beserta `vocab.json` di cache, jadi
+aplikasinya bisa diinstal dari browser (misalnya Brave atau Chrome di
+Android lewat menu **Install app** / **Tambahkan ke layar utama**) dan
+tetap bisa dibuka offline setelah kunjungan pertama. Progres tetap
+lokal di browser, termasuk di aplikasi yang terinstal.
 
 Semua path di `docs/index.html` dan `docs/app.js` bersifat relatif, jadi
 situs bekerja dari subpath repository. Setelah GitHub Pages diaktifkan

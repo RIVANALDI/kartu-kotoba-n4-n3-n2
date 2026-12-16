@@ -1167,3 +1167,13 @@ async function init() {
 }
 
 void init();
+
+// PWA: daftarkan service worker hanya di versi standalone ini supaya
+// aplikasi bisa diinstal dan dibuka offline. Progres tidak berubah.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {
+      // Tanpa service worker aplikasi tetap jalan seperti biasa.
+    });
+  });
+}
