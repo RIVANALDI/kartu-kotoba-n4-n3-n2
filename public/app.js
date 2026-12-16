@@ -685,6 +685,16 @@ function furiganaHtml(text) {
   );
 }
 
+/* Cara baca terpisah hanya untuk kata berkanji. Kata hiragana atau
+   katakana murni sudah terbaca dari kata besarnya. */
+function showCardReading(card) {
+  return (
+    /[\u3400-\u4dbf\u4e00-\u9fff\u3005]/.test(card.word) &&
+    Boolean(card.reading) &&
+    card.reading !== card.word
+  );
+}
+
 // ---------- Tampilan ----------
 
 function navIcon(paths) {
@@ -859,24 +869,21 @@ function studyHtml() {
   }
   const card = studyQueue[studyIndex];
   const wordSize = card.word.length <= 2 ? "4.5rem" : card.word.length <= 4 ? "3.5rem" : "2.75rem";
+  const backWordSize = card.word.length <= 2 ? "4rem" : card.word.length <= 4 ? "3.25rem" : "2.75rem";
+  const showReading = showCardReading(card);
   return `
   <section aria-label="Belajar" style="display:flex;flex-direction:column;flex:1;min-height:0">
     <p class="small muted" style="margin:0.6rem 0 0">Kartu ${studyIndex + 1} dari ${studyQueue.length} · ${esc(card.level)}${card.isCustom ? " · kata sendiri" : ""}</p>
     <div class="bar"><span class="hafal" style="width:${(studyIndex / studyQueue.length) * 100}%"></span></div>
     <div class="flashcard-scene">
       <div class="flashcard-inner ${flipped ? "flipped" : ""} ${studyResetting ? "resetting" : ""}">
-        <div class="flashcard-face flashcard-front" data-action="flip" role="button" tabindex="${flipped ? "-1" : "0"}" aria-disabled="${studyAdvancing}" aria-hidden="${flipped}" aria-label="Kartu ${esc(card.word)}, ketuk untuk melihat arti">
+        <div class="flashcard-face flashcard-front" data-action="flip" role="button" tabindex="${flipped ? "-1" : "0"}" aria-disabled="${studyAdvancing}" aria-hidden="${flipped}" aria-label="Kartu ${esc(card.word)}, ketuk untuk melihat ${showReading ? "cara baca dan arti" : "arti"}">
           <p class="card-word" style="font-size:${wordSize}">${esc(card.word)}</p>
-          <p class="card-hint">Ketuk kartu untuk melihat cara baca dan artinya</p>
         </div>
-        <div class="flashcard-face flashcard-back" data-action="flip" role="button" tabindex="${flipped ? "0" : "-1"}" aria-disabled="${studyAdvancing}" aria-hidden="${!flipped}" aria-label="Arti ${esc(card.word)}, ketuk untuk kembali">
-          <p class="card-reading">${esc(card.reading)}</p>
-          <p class="card-word" style="font-size:2.75rem;margin-top:0.5rem">${esc(card.word)}</p>
+        <div class="flashcard-face flashcard-back" data-action="flip" role="button" tabindex="${flipped ? "0" : "-1"}" aria-disabled="${studyAdvancing}" aria-hidden="${!flipped}" aria-label="${esc(card.word)}${showReading ? ` dibaca ${esc(card.reading)}` : ""}, artinya ${esc(card.meanings.join("; "))}, ketuk untuk kembali">
+          <p class="card-word" style="font-size:${backWordSize}">${esc(card.word)}</p>
+          ${showReading ? `<p class="card-reading">${esc(card.reading)}</p>` : ""}
           <p class="card-meaning">${esc(card.meanings.join("; "))}</p>
-          ${card.romaji ? `<p class="card-meta">${esc(card.romaji)}</p>` : ""}
-          ${card.exampleJa ? `<p class="card-example">${furigana && card.exampleFurigana ? furiganaHtml(card.exampleFurigana) : esc(card.exampleJa)}</p>` : ""}
-          ${card.exampleId ? `<p class="card-example-id">${esc(card.exampleId)}</p>` : ""}
-          <button type="button" class="btn secondary" data-action="speak" data-text="${esc(card.reading)}" style="margin-top:1rem" ${studyAdvancing ? "disabled" : ""}>Dengarkan cara baca</button>
         </div>
       </div>
     </div>
