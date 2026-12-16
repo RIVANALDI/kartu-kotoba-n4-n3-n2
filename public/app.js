@@ -51,12 +51,12 @@ const DECKS = [
   ["sendiri", "Kata sendiri"],
 ];
 const NAV = [
-  ["beranda", "#b93a22", "Beranda", ["M4 11.5 12 4l8 7.5", "M6 10v9h4.5v-5h3v5H18v-9"]],
-  ["daftar", "#2f5aa8", "Daftar", ["M9 6h11", "M9 12h11", "M9 18h11", "M4.5 6h.01", "M4.5 12h.01", "M4.5 18h.01"]],
-  ["belajar", "#2456a6", "Belajar", ["M8 3.5h11a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H8z", "M5.5 6.5h-1A1.5 1.5 0 0 0 3 8v11a1.5 1.5 0 0 0 1.5 1.5h1"]],
-  ["kuis", "#4d7c0f", "Kuis", ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "m8.5 12.5 2.5 2.5 4.5-5"]],
+  ["beranda", "var(--primary-from)", "Beranda", ["M4 11.5 12 4l8 7.5", "M6 10v9h4.5v-5h3v5H18v-9"]],
+  ["daftar", "var(--accent)", "Daftar", ["M9 6h11", "M9 12h11", "M9 18h11", "M4.5 6h.01", "M4.5 12h.01", "M4.5 18h.01"]],
+  ["belajar", "var(--level-n4)", "Belajar", ["M8 3.5h11a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H8z", "M5.5 6.5h-1A1.5 1.5 0 0 0 3 8v11a1.5 1.5 0 0 0 1.5 1.5h1"]],
+  ["kuis", "var(--level-n3)", "Kuis", ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "m8.5 12.5 2.5 2.5 4.5-5"]],
   ["progres", "#c25e7e", "Progres", ["M5 20V11", "M12 20V4", "M19 20v-6"]],
-  ["akun", "#8a6508", "Akun", ["M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M4.5 20.5c1.2-3.2 4-4.8 7.5-4.8s6.3 1.6 7.5 4.8"]],
+  ["akun", "var(--level-n2)", "Akun", ["M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M4.5 20.5c1.2-3.2 4-4.8 7.5-4.8s6.3 1.6 7.5 4.8"]],
 ];
 const FREEZE_WEEKLY_LIMIT = 3;
 const FREEZE_MAX_BALANCE = 3;
@@ -77,7 +77,11 @@ let pushTimer = null;
 let studyQueue = [];
 let studyIndex = 0;
 let flipped = false;
+let studyAdvancing = false;
+let studyResetting = false;
+let studyAdvanceToken = 0;
 let studyStats = { belum: 0, ragu: 0, hafal: 0 };
+let streakExplainOpen = false;
 
 // Keadaan kuis
 let quizPhase = "atur";
@@ -567,7 +571,7 @@ function render() {
   root.innerHTML = `
   <div class="shell">
     <header class="topbar">
-      <svg class="logo-badge" aria-hidden="true" viewBox="0 0 48 48"><rect x="15" y="5" width="27" height="36" rx="6" transform="rotate(10 28 23)" fill="#dce8cf" stroke="#4d7c0f" stroke-width="2.4"/><rect x="6" y="6" width="27" height="36" rx="6" transform="rotate(-6 19 24)" fill="#fff8ea" stroke="#1e3a5f" stroke-width="2.6"/><path d="M15.5 15v18M26 15.5 16.8 23.4M18.6 25.2 27 33" fill="none" stroke="#1e3a5f" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="36.5" cy="38" r="6.4" fill="#b93a22"/><path d="M33.8 35.4h5.4M36.5 35.4v5.2M34.2 40.6h4.6" fill="none" stroke="#fff8ea" stroke-width="1.5" stroke-linecap="round"/></svg><h1>Kotoba <span>N4 · N3 · N2</span></h1>
+      <svg class="logo-badge" aria-hidden="true" viewBox="0 0 48 48"><rect x="15" y="5" width="27" height="36" rx="6" transform="rotate(10 28 23)" fill="#dce8cf" stroke="#4d7c0f" stroke-width="2.4"/><rect x="6" y="6" width="27" height="36" rx="6" transform="rotate(-6 19 24)" fill="#f3f8fd" stroke="#223a5e" stroke-width="2.6"/><path d="M15.5 15v18M26 15.5 16.8 23.4M18.6 25.2 27 33" fill="none" stroke="#223a5e" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="36.5" cy="38" r="6.4" fill="#b93a22"/><path d="M33.8 35.4h5.4M36.5 35.4v5.2M34.2 40.6h4.6" fill="none" stroke="#f3f8fd" stroke-width="1.5" stroke-linecap="round"/></svg><h1>Kotoba <span>N4 · N3 · N2</span></h1>
       <button type="button" class="chip ${streak.frozenToday ? "frozen" : streak.studiedToday ? "lit" : ""}" data-action="goto" data-tab="beranda" aria-label="Api beruntun ${streak.current} hari">
         ${streak.frozenToday ? "❄" : "🔥"} ${streak.current}
       </button>
@@ -585,6 +589,7 @@ function render() {
       ${tab === "progres" ? progressHtml(streak) : ""}
       ${tab === "akun" ? accountHtml() : ""}
     </main>
+    ${streakExplainOpen ? streakExplainHtml() : ""}
     <nav class="bottombar" aria-label="Navigasi utama">
       <div class="grid">
         ${NAV.map(([id, color, label, paths]) => `
@@ -611,12 +616,30 @@ function weekStripHtml(streak) {
     const bg = entry.state === "belajar" ? "#ffffff" : entry.state === "beku" ? "var(--freeze)" : "rgba(255,255,255,0.25)";
     const icon = entry.state === "belajar" ? "🔥" : entry.state === "beku" ? "❄" : "·";
     const label = entry.state === "belajar" ? "belajar" : entry.state === "beku" ? "freeze" : "kosong";
-    return `<span style="flex:1;display:flex;flex-direction:column;align-items:center;gap:0.25rem" aria-label="${weekday} ${entry.day}: ${label}${today ? " (hari ini)" : ""}">
+    return `<button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="${weekday} ${entry.day}: ${label}${today ? " (hari ini)" : ""}. Ketuk untuk penjelasan ikon streak." style="flex:1;display:flex;flex-direction:column;align-items:center;gap:0.25rem;border:0;background:transparent;color:inherit;padding:0.125rem 0">
       <span aria-hidden="true" style="width:2rem;height:2rem;border-radius:999px;display:flex;align-items:center;justify-content:center;background:${bg};color:#fff;font-size:0.875rem;${today ? "box-shadow:0 0 0 2px transparent,0 0 0 4px #ffffff" : ""}">${icon}</span>
       <span aria-hidden="true" style="font-size:0.6875rem;color:#ffffff;${today ? "font-weight:800" : "opacity:0.85"}">${weekday}</span>
-    </span>`;
+    </button>`;
   }).join("");
   return `<div role="img" aria-label="Minggu ini, Minggu sampai Sabtu: merah hari belajar, biru hari freeze, redup hari kosong" style="display:flex;gap:0.25rem;margin-top:0.875rem">${cells}</div>`;
+}
+
+function streakExplainHtml() {
+  return `<div class="streak-sheet-overlay">
+    <button type="button" class="streak-sheet-backdrop" data-action="streak-explain-close" aria-label="Tutup penjelasan ikon streak"></button>
+    <div class="streak-sheet" role="dialog" aria-modal="true" aria-label="Penjelasan ikon streak">
+      <div class="streak-sheet-head">
+        <h3>Arti ikon</h3>
+        <button type="button" class="small-learn-btn" data-action="streak-explain-close">Tutup</button>
+      </div>
+      <ul>
+        <li><span class="sheet-icon" aria-hidden="true">🔥</span><span><strong>Api:</strong> streak hari belajar.</span></li>
+        <li><span class="sheet-icon" aria-hidden="true">🏆</span><span><strong>Piala:</strong> rekor terbaik.</span></li>
+        <li><span class="sheet-icon" aria-hidden="true">❄</span><span><strong>Salju:</strong> Freeze terpakai minggu ini. Freeze otomatis dipakai bila sehari tidak belajar.</span></li>
+        <li><span class="sheet-icon" aria-hidden="true">●</span><span><strong>Merah</strong> belajar, <strong>biru</strong> dibekukan, <strong>redup</strong> kosong.</span></li>
+      </ul>
+    </div>
+  </div>`;
 }
 
 function homeHtml(streak) {
@@ -632,13 +655,14 @@ function homeHtml(streak) {
       </p>
       <div class="bar"><span class="hafal" style="width:${Math.min(100, (streak.todayCards / Math.max(target, 1)) * 100)}%"></span></div>
       <div class="streak-card">
-        <p style="margin:0;display:flex;align-items:center;justify-content:space-between" aria-label="Api beruntun ${streak.current} hari, Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3">
-          <span aria-hidden="true" style="display:flex;align-items:center;gap:0.75rem">
-            <span style="width:4rem;height:4rem;border-radius:999px;background:#ffffff;display:flex;align-items:center;justify-content:center;font-size:2rem;box-shadow:0 6px 14px rgba(0,0,0,0.18)">${streak.frozenToday ? "❄" : "🔥"}</span>
-            <strong style="font-size:3rem;line-height:1">${streak.current}</strong>
-          </span>
-          <span aria-hidden="true" style="display:flex;align-items:center;gap:0.5rem;background:rgba(255,255,255,0.2);border-radius:999px;padding:0.5rem 0.875rem;font-size:1.5rem">❄ <strong>${streak.freezeUsedThisWeek}/3</strong></span>
-        </p>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem">
+          <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Api beruntun ${streak.current} hari. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;gap:0.625rem;border:0;background:transparent;color:#ffffff;padding:0;text-align:left">
+            <span aria-hidden="true" style="width:3.5rem;height:3.5rem;border-radius:999px;background:#ffffff;display:flex;align-items:center;justify-content:center;font-size:1.75rem;box-shadow:0 6px 14px rgba(0,0,0,0.18)">${streak.frozenToday ? "❄" : "🔥"}</span>
+            <strong aria-hidden="true" style="font-size:2.25rem;line-height:1">${streak.current}</strong>
+          </button>
+          <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Rekor terbaik ${streak.best} hari. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.625rem;font-size:1.25rem">🏆 <strong aria-hidden="true">${streak.best}</strong></button>
+          <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.75rem;font-size:1.25rem">❄ <strong aria-hidden="true">${streak.freezeUsedThisWeek}/3</strong></button>
+        </div>
         ${weekStripHtml(streak)}
       </div>
       <div class="actions-row">
@@ -651,14 +675,13 @@ function homeHtml(streak) {
     ${LEVELS.map((level) => {
       const counts = countsFor(allWords().filter((word) => word.level === level && !word.isCustom));
       const pct = counts.total ? Math.round((counts.hafal / counts.total) * 100) : 0;
-      return `<button type="button" class="level-row" data-action="start-study" data-deck="${level}">
+      return `<button type="button" class="level-row" data-action="start-study" data-deck="${level}" aria-label="Belajar level ${level}, ${counts.total} kata, ${pct} persen sudah hafal">
         <span class="level-badge" aria-hidden="true" style="color:var(--level-${level.toLowerCase()});background:color-mix(in srgb, var(--level-${level.toLowerCase()}) 16%, transparent)">${level}</span>
         <span class="grow">
-          <span class="title">Level ${level}</span>
-          <span class="small muted"> · ${counts.total.toLocaleString("id-ID")} kata · ${counts.hafal} hafal (${pct}%)</span>
           ${segmentedBar(counts)}
+          <span class="compact-level-sub" style="display:block">${counts.hafal.toLocaleString("id-ID")} hafal dari ${counts.total.toLocaleString("id-ID")} kata</span>
         </span>
-        <span aria-hidden="true">›</span>
+        <span class="level-percent" style="color:var(--level-${level.toLowerCase()})">${pct}%</span>
       </button>`;
     }).join("")}
     <div class="grid-2">
@@ -680,6 +703,9 @@ function startStudy(whichDeck) {
     ...byStatus(null),
     ...byStatus("hafal"),
   ].slice(0, 20);
+  studyAdvanceToken += 1;
+  studyAdvancing = false;
+  studyResetting = false;
   studyIndex = 0;
   flipped = false;
   studyStats = { belum: 0, ragu: 0, hafal: 0 };
@@ -703,7 +729,7 @@ function studyHtml() {
       <div class="panel">
         <p style="margin:0">Kamu menilai ${studyQueue.length} kartu: ${studyStats.hafal} hafal, ${studyStats.ragu} ragu, ${studyStats.belum} belum hafal.</p>
         <div class="actions-row">
-          <button type="button" class="btn" data-action="start-study" data-deck="${deck}">Sesi lagi</button>
+          <button type="button" class="btn" data-action="start-study" data-deck="${deck}" ${studyAdvancing ? "disabled" : ""}>Sesi lagi</button>
           <button type="button" class="btn secondary" data-action="goto" data-tab="beranda">Beranda</button>
         </div>
       </div>
@@ -716,31 +742,31 @@ function studyHtml() {
     <p class="small muted" style="margin:0.6rem 0 0">Kartu ${studyIndex + 1} dari ${studyQueue.length} · ${esc(card.level)}${card.isCustom ? " · kata sendiri" : ""}</p>
     <div class="bar"><span class="hafal" style="width:${(studyIndex / studyQueue.length) * 100}%"></span></div>
     <div class="flashcard-scene">
-      <div class="flashcard-inner ${flipped ? "flipped" : ""}">
-        <div class="flashcard-face" data-action="flip" role="button" tabindex="0" aria-label="Kartu ${esc(card.word)}, ketuk untuk melihat arti">
+      <div class="flashcard-inner ${flipped ? "flipped" : ""} ${studyResetting ? "resetting" : ""}">
+        <div class="flashcard-face flashcard-front" data-action="flip" role="button" tabindex="${flipped ? "-1" : "0"}" aria-disabled="${studyAdvancing}" aria-hidden="${flipped}" aria-label="Kartu ${esc(card.word)}, ketuk untuk melihat arti">
           <p class="card-word" style="font-size:${wordSize}">${esc(card.word)}</p>
           <p class="card-hint">Ketuk kartu untuk melihat cara baca dan artinya</p>
         </div>
-        <div class="flashcard-face flashcard-back" data-action="flip" role="button" tabindex="0" aria-label="Arti ${esc(card.word)}, ketuk untuk kembali">
+        <div class="flashcard-face flashcard-back" data-action="flip" role="button" tabindex="${flipped ? "0" : "-1"}" aria-disabled="${studyAdvancing}" aria-hidden="${!flipped}" aria-label="Arti ${esc(card.word)}, ketuk untuk kembali">
           <p class="card-reading">${esc(card.reading)}</p>
           <p class="card-word" style="font-size:2.75rem;margin-top:0.5rem">${esc(card.word)}</p>
           <p class="card-meaning">${esc(card.meanings.join("; "))}</p>
           ${card.romaji ? `<p class="card-meta">${esc(card.romaji)}</p>` : ""}
           ${card.exampleJa ? `<p class="card-example">${furigana && card.exampleFurigana ? furiganaHtml(card.exampleFurigana) : esc(card.exampleJa)}</p>` : ""}
           ${card.exampleId ? `<p class="card-example-id">${esc(card.exampleId)}</p>` : ""}
-          <button type="button" class="btn secondary" data-action="speak" data-text="${esc(card.reading)}" style="margin-top:1rem">Dengarkan cara baca</button>
+          <button type="button" class="btn secondary" data-action="speak" data-text="${esc(card.reading)}" style="margin-top:1rem" ${studyAdvancing ? "disabled" : ""}>Dengarkan cara baca</button>
         </div>
       </div>
     </div>
     ${flipped ? `
     <div class="actions-row" role="group" aria-label="Nilai kartu ini">
-      <button type="button" class="btn secondary" data-action="mark" data-status="belum"><span class="status-dot dot-belum"></span>Belum hafal</button>
-      <button type="button" class="btn secondary" data-action="mark" data-status="ragu"><span class="status-dot dot-ragu"></span>Ragu</button>
-      <button type="button" class="btn" data-action="mark" data-status="hafal"><span class="status-dot dot-hafal"></span>Hafal</button>
+      <button type="button" class="btn secondary" data-action="mark" data-status="belum" ${studyAdvancing ? "disabled" : ""}><span class="status-dot dot-belum"></span>Belum hafal</button>
+      <button type="button" class="btn secondary" data-action="mark" data-status="ragu" ${studyAdvancing ? "disabled" : ""}><span class="status-dot dot-ragu"></span>Ragu</button>
+      <button type="button" class="btn" data-action="mark" data-status="hafal" ${studyAdvancing ? "disabled" : ""}><span class="status-dot dot-hafal"></span>Hafal</button>
     </div>` : `
     <div class="actions-row">
-      <button type="button" class="btn secondary" data-action="skip">Lewati</button>
-      <button type="button" class="btn" data-action="flip">Lihat arti</button>
+      <button type="button" class="btn secondary" data-action="skip" ${studyAdvancing ? "disabled" : ""}>Lewati</button>
+      <button type="button" class="btn" data-action="flip" ${studyAdvancing ? "disabled" : ""}>Lihat arti</button>
     </div>`}
   </section>`;
 }
@@ -908,11 +934,13 @@ function progressHtml(streak) {
   const quizCorrect = snapshot.quiz.reduce((sum, entry) => sum + entry.correct, 0);
   return `<section aria-label="Progres belajar">
     <h2 class="page">Progres belajar</h2>
-    <div class="panel absen">
-      <p style="margin:0">
-        ${streak.frozenToday ? "❄" : "🔥"} Api beruntun <strong>${streak.current} hari</strong> · rekor ${streak.best} hari<br />
-        <span class="small">Hari ini ${streak.todayCards} dari ${snapshot.dailyTarget} kartu · ❄ Freeze ${streak.freezeUsedThisWeek}/3</span>
-      </p>
+    <div class="panel absen streak-summary">
+      <div class="streak-summary-grid">
+        <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Api beruntun ${streak.current} hari. Ketuk untuk penjelasan ikon streak.">${streak.frozenToday ? "❄" : "🔥"} ${streak.current}</button>
+        <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Rekor terbaik ${streak.best} hari. Ketuk untuk penjelasan ikon streak.">🏆 ${streak.best}</button>
+        <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3. Ketuk untuk penjelasan ikon streak.">❄ ${streak.freezeUsedThisWeek}/3</button>
+      </div>
+      ${weekStripHtml(streak)}
     </div>
     <div class="panel">
       <p style="margin:0;font-weight:700">Keseluruhan</p>
@@ -923,11 +951,26 @@ function progressHtml(streak) {
         dari ${overall.total.toLocaleString("id-ID")} kata
       </p>
     </div>
+    <h3 style="margin:1.25rem 0 0;font-size:1rem">Per level</h3>
+    <div class="panel compact-levels">
     ${LEVELS.map((level) => {
       const counts = countsFor(allWords().filter((word) => word.level === level && !word.isCustom));
-      return `<div class="panel"><p style="margin:0;font-weight:700">Level ${level}</p>${segmentedBar(counts)}
-        <p class="small muted" style="margin:0.5rem 0 0">${counts.hafal} hafal · ${counts.ragu} ragu · ${counts.belum} belum · ${counts.baru} baru dari ${counts.total.toLocaleString("id-ID")} kata</p></div>`;
+      const pct = counts.total ? Math.round((counts.hafal / counts.total) * 100) : 0;
+      const sisa = counts.total - counts.hafal;
+      return `<div class="compact-level-row">
+        <span class="level-badge" aria-hidden="true" style="color:var(--level-${level.toLowerCase()});background:color-mix(in srgb, var(--level-${level.toLowerCase()}) 16%, transparent)">${level}</span>
+        <div class="compact-level-main">
+          <div class="compact-level-top">
+            <span class="compact-level-stats">${counts.hafal.toLocaleString("id-ID")} hafal · ${counts.ragu.toLocaleString("id-ID")} ragu · ${counts.belum.toLocaleString("id-ID")} belum</span>
+            <span class="level-percent" style="color:var(--level-${level.toLowerCase()})">${pct}%</span>
+          </div>
+          ${segmentedBar(counts)}
+          <div class="compact-level-sub">${counts.baru.toLocaleString("id-ID")} belum dipelajari · sisa ${sisa.toLocaleString("id-ID")}/${counts.total.toLocaleString("id-ID")}</div>
+        </div>
+        <button type="button" class="small-learn-btn" data-action="start-study" data-deck="${level}" aria-label="Belajar level ${level}">Belajar</button>
+      </div>`;
     }).join("")}
+    </div>
     <div class="panel">
       <p style="margin:0;font-weight:700">Kuis</p>
       <p class="small muted" style="margin:0.4rem 0 0">
@@ -1113,9 +1156,44 @@ function bindEvents() {
   });
 }
 
+/* Urutan anti-bocor yang sama dengan web utama: sembunyikan sisi
+   belakang dan reset ke depan tanpa transisi, lukis keadaan aman itu,
+   baru ganti data kartu, lalu lepas penanda reset pada frame berikutnya. */
+function advanceStudy() {
+  if (studyAdvancing) return;
+  studyAdvancing = true;
+  studyResetting = true;
+  flipped = false;
+  const token = ++studyAdvanceToken;
+  render();
+  requestAnimationFrame(() => {
+    if (token !== studyAdvanceToken) return;
+    requestAnimationFrame(() => {
+      if (token !== studyAdvanceToken) return;
+      studyIndex += 1;
+      render();
+      requestAnimationFrame(() => {
+        if (token !== studyAdvanceToken) return;
+        studyAdvancing = false;
+        studyResetting = false;
+        render();
+      });
+    });
+  });
+}
+
 async function handleAction(action, element) {
   switch (action) {
+    case "streak-explain":
+      streakExplainOpen = true;
+      render();
+      break;
+    case "streak-explain-close":
+      streakExplainOpen = false;
+      render();
+      break;
     case "goto":
+      streakExplainOpen = false;
       tab = element.dataset.tab;
       render();
       break;
@@ -1132,23 +1210,21 @@ async function handleAction(action, element) {
       startStudy(element.dataset.deck);
       break;
     case "flip":
+      if (studyAdvancing) break;
       flipped = !flipped;
       render();
       break;
     case "skip":
-      studyIndex += 1;
-      flipped = false;
-      render();
+      advanceStudy();
       break;
     case "mark": {
+      if (studyAdvancing) break;
       const card = studyQueue[studyIndex];
       if (card) {
         markWord(card.id, element.dataset.status);
         studyStats[element.dataset.status] += 1;
       }
-      studyIndex += 1;
-      flipped = false;
-      render();
+      advanceStudy();
       break;
     }
     case "speak":
