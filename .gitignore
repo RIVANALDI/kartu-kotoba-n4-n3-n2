@@ -4,7 +4,6 @@
 !.env.example
 *service-account*.json
 *serviceAccount*.json
-*-firebase-adminsdk-*.json
 private-key*.json
 *.pem
 *.key
@@ -22,9 +21,6 @@ blobs/
 node_modules/
 dist/
 .cache/
-.firebase/
-firebase-debug.log
-firestore-debug.log
 ui-debug.log
 *.log
 .DS_Store
