@@ -1,0 +1,23 @@
+rules_version = '2';
+
+// Kartu Kotoba: setiap pengguna hanya bisa membaca dan menulis data
+// miliknya sendiri di bawah users/{uid}. Semua jalur lain ditolak.
+// Aturan ini harus diterapkan di Firebase Console (Firestore Database
+// > Rules) atau dengan `firebase deploy --only firestore:rules`
+// sebelum sinkronisasi bisa berjalan; aturan awal deny-all akan
+// menolak semua sinkronisasi.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+
+      match /sync/{document} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

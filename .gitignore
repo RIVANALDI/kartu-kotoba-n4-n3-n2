@@ -1,0 +1,30 @@
+# Rahasia dan kredensial: jangan pernah masuk repository
+.env
+.env.*
+!.env.example
+*service-account*.json
+*serviceAccount*.json
+*-firebase-adminsdk-*.json
+private-key*.json
+*.pem
+*.key
+credentials*.json
+
+# Data pengguna dan database lokal
+app.db
+app.db-*
+*.db
+*.sqlite
+*.sqlite3
+blobs/
+
+# Cache dan hasil build
+node_modules/
+dist/
+.cache/
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+*.log
+.DS_Store
