@@ -51,6 +51,9 @@ Struktur repository siap disajikan GitHub Pages dari branch `main`, folder
     ├── vocab.json
     ├── manifest.webmanifest
     ├── sw.js
+    ├── icon-192.png
+    ├── icon-512.png
+    ├── icon-maskable-512.png
     ├── icon.svg
     └── icon-maskable.svg
 ```
@@ -61,7 +64,7 @@ aplikasinya bisa diinstal dari browser (misalnya Brave atau Chrome di
 Android lewat menu **Install app** / **Tambahkan ke layar utama**) dan
 tetap bisa dibuka offline setelah kunjungan pertama, termasuk di
 aplikasi yang terinstal. Ikonnya memakai logo K yang sama dalam format
-SVG 192, 512, dan maskable.
+PNG 192x192, 512x512, dan maskable 512x512 (plus SVG sebagai cadangan).
 
 Semua path di `docs/index.html` dan `docs/app.js` bersifat relatif, jadi
 situs bekerja dari subpath repository. Setelah GitHub Pages diaktifkan

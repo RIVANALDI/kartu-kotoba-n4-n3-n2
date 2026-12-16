@@ -1,1 +1,51 @@
-{"background_color":"#223a5e","description":"Web belajar kosakata bahasa Jepang tingkat N4, N3, dan N2 dengan arti berbahasa Indonesia.","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"./icon.svg","type":"image/svg+xml"},{"purpose":"any","sizes":"512x512","src":"./icon.svg","type":"image/svg+xml"},{"purpose":"maskable","sizes":"512x512","src":"./icon-maskable.svg","type":"image/svg+xml"}],"id":"./","lang":"id","name":"Kartu Kotoba N4 N3 N2","orientation":"portrait","scope":"./","short_name":"Kotoba","start_url":"./","theme_color":"#223a5e"}
+{
+  "background_color": "#223a5e",
+  "description": "Web belajar kosakata bahasa Jepang tingkat N4, N3, dan N2 dengan arti berbahasa Indonesia.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "./icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "./icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "./icon-maskable-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "./icon.svg",
+      "type": "image/svg+xml"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "./icon.svg",
+      "type": "image/svg+xml"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "./icon-maskable.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "id": "./",
+  "lang": "id",
+  "name": "Kartu Kotoba N4 N3 N2",
+  "orientation": "portrait",
+  "scope": "./",
+  "short_name": "Kotoba",
+  "start_url": "./",
+  "theme_color": "#223a5e"
+}
