@@ -238,7 +238,7 @@ function mergeSnapshots(a, b) {
     progress: [...progressByWord.values()],
     studyDays: [...daysByDay.values()].sort((x, y) => x.day.localeCompare(y.day)),
     streak: {
-      freezeBalance: Math.max(a.streak.freezeBalance, b.streak.freezeBalance),
+      freezeBalance: Math.min(3, Math.max(a.streak.freezeBalance, b.streak.freezeBalance)),
       freezeAwardsGranted: Math.max(
         a.streak.freezeAwardsGranted,
         b.streak.freezeAwardsGranted,
@@ -361,12 +361,18 @@ function canFreeze(days, newDays) {
   );
 }
 
-/* Api beruntun dan bekukan: saldo mulai 1, bertambah 1 tiap 7 hari
-   belajar (maksimal 3), terpakai otomatis menambal hari terlewat
-   selama saldonya cukup dan batas 3 hari beku per 7 hari belum penuh. */
+/* Api beruntun dan bekukan otomatis: tidak ada bekukan manual. Bila satu
+   hari penuh terlewat tanpa belajar, 1 bekukan otomatis terpakai untuk
+   hari itu selama saldo tersedia, maksimal 3 hari beku dalam 7 hari dan
+   saldo tersimpan maksimal 3. Saldo mulai 1, bertambah 1 tiap 7 hari
+   belajar. Hari ini tidak dibekukan karena harinya belum selesai. */
 function reconcileStreak() {
   const days = snapshot.studyDays;
   const state = snapshot.streak;
+  state.freezeBalance = Math.min(
+    FREEZE_MAX_BALANCE,
+    Math.max(0, state.freezeBalance),
+  );
   const totalStudied = days.filter((entry) => !entry.frozen).length;
   const entitled = Math.floor(totalStudied / 7);
   if (entitled > state.freezeAwardsGranted) {
@@ -380,29 +386,37 @@ function reconcileStreak() {
     const today = jakartaDay();
     const sorted = [...days].sort((a, b) => a.day.localeCompare(b.day));
     const last = sorted[sorted.length - 1];
-    let gapDays = [];
+    const gapDays = [];
     if (last) {
       const lastOffset = dayDiff(last.day, today);
-      if (lastOffset >= 2 && lastOffset - 1 <= state.freezeBalance) {
-        for (let i = 1; i <= lastOffset - 1; i++) gapDays.push(shiftDay(last.day, i));
+      if (lastOffset >= 2) {
+        for (let i = 1; i < lastOffset; i++) gapDays.push(shiftDay(last.day, i));
       } else if (lastOffset === 0 && sorted.length >= 2) {
         const prev = sorted[sorted.length - 2];
         const gapCount = dayDiff(prev.day, today) - 1;
-        if (gapCount >= 1 && gapCount <= state.freezeBalance) {
-          for (let i = 1; i <= gapCount; i++) gapDays.push(shiftDay(prev.day, i));
-        }
+        for (let i = 1; i <= gapCount; i++) gapDays.push(shiftDay(prev.day, i));
       }
     }
-    if (gapDays.length > 0 && canFreeze(days, gapDays)) {
-      for (const day of gapDays) {
+    const frozenDays = [];
+    for (const day of gapDays) {
+      if (state.freezeBalance - frozenDays.length <= 0) break;
+      const rowsSoFar = [
+        ...days,
+        ...frozenDays.map((frozenDay) => ({ day: frozenDay, cards: 0, frozen: true })),
+      ];
+      if (!canFreeze(rowsSoFar, [day])) break;
+      frozenDays.push(day);
+    }
+    if (frozenDays.length > 0) {
+      for (const day of frozenDays) {
         if (!days.some((entry) => entry.day === day)) {
           days.push({ day, cards: 0, frozen: true });
         }
       }
       days.sort((a, b) => a.day.localeCompare(b.day));
-      state.freezeBalance -= gapDays.length;
-      state.freezesUsed += gapDays.length;
-      state.lastFreezeDay = gapDays[gapDays.length - 1];
+      state.freezeBalance -= frozenDays.length;
+      state.freezesUsed += frozenDays.length;
+      state.lastFreezeDay = frozenDays[frozenDays.length - 1];
     }
   }
 }
@@ -438,7 +452,6 @@ function computeStreak() {
     frozenToday,
     todayCards: todayRow?.cards ?? 0,
     totalStudiedDays,
-    freezeUsedThisWeek: frozenInWindow(snapshot.studyDays, jakartaDay()),
   };
 }
 
@@ -585,12 +598,9 @@ function homeHtml(streak) {
       </p>
       <div class="bar"><span class="hafal" style="width:${Math.min(100, (streak.todayCards / Math.max(target, 1)) * 100)}%"></span></div>
       <p class="small" style="margin:0.75rem 0 0">
-        Api beruntun <strong>${streak.current} hari</strong> · rekor ${streak.best} hari ·
-        bekukan tersisa <strong>${snapshot.streak.freezeBalance}</strong>
-        (terpakai ${streak.freezeUsedThisWeek} dari maks ${FREEZE_WEEKLY_LIMIT} dalam 7 hari)
+        Api beruntun <strong>${streak.current} hari</strong> · rekor ${streak.best} hari<br />
+        ❄ Bekukan <strong>${snapshot.streak.freezeBalance}/3</strong> · otomatis terpakai kalau sehari tidak belajar
       </p>
-      ${!streak.studiedToday && !streak.frozenToday && streak.current > 0 ? `
-        <button type="button" class="btn secondary" data-action="freeze-today" style="margin-top:0.75rem">Bekukan hari ini</button>` : ""}
       <div class="actions-row">
         <button type="button" class="btn" data-action="start-study" data-deck="${deck}">Belajar ${esc(deck === "campur" ? "campuran" : deck === "ulang" ? "yang sulit" : deck === "sendiri" ? "kata sendiri" : deck)}</button>
         <button type="button" class="btn secondary" data-action="goto" data-tab="kuis">Kuis</button>
@@ -860,7 +870,7 @@ function progressHtml(streak) {
     <div class="panel absen">
       <p style="margin:0">
         ${streak.frozenToday ? "❄" : "🔥"} Api beruntun <strong>${streak.current} hari</strong> · rekor ${streak.best} hari<br />
-        <span class="small">Hari ini ${streak.todayCards} dari ${snapshot.dailyTarget} kartu · bekukan tersisa ${snapshot.streak.freezeBalance} · terpakai ${streak.freezeUsedThisWeek} dari maks ${FREEZE_WEEKLY_LIMIT} dalam 7 hari</span>
+        <span class="small">Hari ini ${streak.todayCards} dari ${snapshot.dailyTarget} kartu · ❄ bekukan ${snapshot.streak.freezeBalance}/3 otomatis</span>
       </p>
     </div>
     <div class="panel">
@@ -1105,25 +1115,6 @@ async function handleAction(action, element) {
     case "speak":
       speak(element.dataset.text);
       break;
-    case "freeze-today": {
-      const streak = computeStreak();
-      if (
-        !streak.studiedToday &&
-        !streak.frozenToday &&
-        streak.current > 0 &&
-        snapshot.streak.freezeBalance > 0 &&
-        canFreeze(snapshot.studyDays, [jakartaDay()])
-      ) {
-        snapshot.studyDays.push({ day: jakartaDay(), cards: 0, frozen: true });
-        snapshot.studyDays.sort((a, b) => a.day.localeCompare(b.day));
-        snapshot.streak.freezeBalance -= 1;
-        snapshot.streak.freezesUsed += 1;
-        snapshot.streak.lastFreezeDay = jakartaDay();
-        saveLocal();
-      }
-      render();
-      break;
-    }
     case "list-status":
       listStatus = element.dataset.status;
       listLimit = 50;
