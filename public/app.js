@@ -8,6 +8,8 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   updateProfile,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
@@ -26,7 +28,7 @@ import {
    repository ini. */
 const firebaseConfig = {
   apiKey: "AIzaSyAeqjkP_RDwYt3-W3l_oruNFMrEVGUgzhU",
-  authDomain: "kartu-kotoba.firebaseapp.com",
+  authDomain: "kartu-kotoba.web.app",
   projectId: "kartu-kotoba",
   storageBucket: "kartu-kotoba.firebasestorage.app",
   messagingSenderId: "1067479643041",
@@ -36,6 +38,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 auth.languageCode = "id";
+getRedirectResult(auth).catch(() => {});
 const db = getFirestore(app);
 
 const LEVELS = ["N4", "N3", "N2"];
@@ -48,12 +51,12 @@ const DECKS = [
   ["sendiri", "Kata sendiri"],
 ];
 const NAV = [
-  ["beranda", "Beranda", ["M4 11.5 12 4l8 7.5", "M6 10v9h4.5v-5h3v5H18v-9"]],
-  ["daftar", "Daftar", ["M9 6h11", "M9 12h11", "M9 18h11", "M4.5 6h.01", "M4.5 12h.01", "M4.5 18h.01"]],
-  ["belajar", "Belajar", ["M8 3.5h11a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H8z", "M5.5 6.5h-1A1.5 1.5 0 0 0 3 8v11a1.5 1.5 0 0 0 1.5 1.5h1"]],
-  ["kuis", "Kuis", ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "m8.5 12.5 2.5 2.5 4.5-5"]],
-  ["progres", "Progres", ["M5 20V11", "M12 20V4", "M19 20v-6"]],
-  ["akun", "Akun", ["M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M4.5 20.5c1.2-3.2 4-4.8 7.5-4.8s6.3 1.6 7.5 4.8"]],
+  ["beranda", "#b93a22", "Beranda", ["M4 11.5 12 4l8 7.5", "M6 10v9h4.5v-5h3v5H18v-9"]],
+  ["daftar", "#2f5aa8", "Daftar", ["M9 6h11", "M9 12h11", "M9 18h11", "M4.5 6h.01", "M4.5 12h.01", "M4.5 18h.01"]],
+  ["belajar", "#2456a6", "Belajar", ["M8 3.5h11a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5H8z", "M5.5 6.5h-1A1.5 1.5 0 0 0 3 8v11a1.5 1.5 0 0 0 1.5 1.5h1"]],
+  ["kuis", "#4d7c0f", "Kuis", ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z", "m8.5 12.5 2.5 2.5 4.5-5"]],
+  ["progres", "#c25e7e", "Progres", ["M5 20V11", "M12 20V4", "M19 20v-6"]],
+  ["akun", "#8a6508", "Akun", ["M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z", "M4.5 20.5c1.2-3.2 4-4.8 7.5-4.8s6.3 1.6 7.5 4.8"]],
 ];
 const FREEZE_WEEKLY_LIMIT = 3;
 const FREEZE_MAX_BALANCE = 3;
@@ -452,6 +455,21 @@ function computeStreak() {
     frozenToday,
     todayCards: todayRow?.cards ?? 0,
     totalStudiedDays,
+    freezeUsedThisWeek: snapshot.studyDays.filter((entry) => {
+      const today = jakartaDay();
+      const sunday = shiftDay(today, -new Date(`${today}T00:00:00Z`).getUTCDay());
+      return entry.frozen && entry.day >= sunday && entry.day <= today;
+    }).length,
+    week: Array.from({ length: 7 }, (_, i) => {
+      const today = jakartaDay();
+      const sunday = shiftDay(today, -new Date(`${today}T00:00:00Z`).getUTCDay());
+      const day = shiftDay(sunday, i);
+      const row = day <= today ? byDay.get(day) : undefined;
+      return {
+        day,
+        state: !row ? "kosong" : row.frozen ? "beku" : "belajar",
+      };
+    }),
   };
 }
 
@@ -549,14 +567,14 @@ function render() {
   root.innerHTML = `
   <div class="shell">
     <header class="topbar">
-      <h1>Kotoba <span>N4 · N3 · N2</span></h1>
+      <svg class="logo-badge" aria-hidden="true" viewBox="0 0 48 48"><rect x="15" y="5" width="27" height="36" rx="6" transform="rotate(10 28 23)" fill="#dce8cf" stroke="#4d7c0f" stroke-width="2.4"/><rect x="6" y="6" width="27" height="36" rx="6" transform="rotate(-6 19 24)" fill="#fff8ea" stroke="#1e3a5f" stroke-width="2.6"/><path d="M15.5 15v18M26 15.5 16.8 23.4M18.6 25.2 27 33" fill="none" stroke="#1e3a5f" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="36.5" cy="38" r="6.4" fill="#b93a22"/><path d="M33.8 35.4h5.4M36.5 35.4v5.2M34.2 40.6h4.6" fill="none" stroke="#fff8ea" stroke-width="1.5" stroke-linecap="round"/></svg><h1>Kotoba <span>N4 · N3 · N2</span></h1>
       <button type="button" class="chip ${streak.frozenToday ? "frozen" : streak.studiedToday ? "lit" : ""}" data-action="goto" data-tab="beranda" aria-label="Api beruntun ${streak.current} hari">
         ${streak.frozenToday ? "❄" : "🔥"} ${streak.current}
       </button>
+      <button type="button" class="chip" data-action="toggle-furigana" aria-pressed="${furigana}" aria-label="Furigana ${furigana ? "nyala" : "mati"}" style="${furigana ? "color:var(--accent)" : "text-decoration:line-through"}">あ</button>
       <button type="button" class="chip account-chip ${user ? "signed-in" : ""}" data-action="goto" data-tab="akun" aria-label="${user ? `Akun ${esc(user.email ?? "")}` : "Masuk akun untuk sinkronisasi progres"}">
         ${user ? esc((user.displayName ?? user.email ?? "A").trim().charAt(0).toUpperCase()) : "Masuk"}
       </button>
-      <button type="button" class="chip" data-action="toggle-furigana" aria-pressed="${furigana}" aria-label="Furigana ${furigana ? "nyala" : "mati"}" style="${furigana ? "color:var(--accent)" : "text-decoration:line-through"}">あ</button>
     </header>
     ${tab === "belajar" || tab === "daftar" ? deckPickerHtml() : ""}
     <main class="content ${fixed ? "fixed" : ""}">
@@ -569,9 +587,9 @@ function render() {
     </main>
     <nav class="bottombar" aria-label="Navigasi utama">
       <div class="grid">
-        ${NAV.map(([id, label, paths]) => `
-          <button type="button" class="${tab === id ? "active" : ""}" data-action="goto" data-tab="${id}" aria-current="${tab === id ? "page" : "false"}">
-            ${navIcon(paths)}${label}
+        ${NAV.map(([id, color, label, paths]) => `
+          <button type="button" class="${tab === id ? "active" : ""}" data-action="goto" data-tab="${id}" aria-current="${tab === id ? "page" : "false"}" style="${tab === id ? `color:${color}` : ""}">
+            <span aria-hidden="true" style="color:${color};opacity:${tab === id ? 1 : 0.75};background:${tab === id ? `color-mix(in srgb, ${color} 18%, transparent)` : "transparent"};border-radius:999px;padding:0.125rem 0.75rem;display:flex">${navIcon(paths)}</span>${label}
           </button>`).join("")}
       </div>
     </nav>
@@ -585,6 +603,22 @@ function deckPickerHtml() {
   </div>`;
 }
 
+const WEEKDAY_LABELS = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+function weekStripHtml(streak) {
+  const cells = streak.week.map((entry, index) => {
+    const weekday = WEEKDAY_LABELS[new Date(`${entry.day}T00:00:00Z`).getUTCDay()] ?? "";
+    const today = entry.day === jakartaDay();
+    const bg = entry.state === "belajar" ? "#ffffff" : entry.state === "beku" ? "var(--freeze)" : "rgba(255,255,255,0.25)";
+    const icon = entry.state === "belajar" ? "🔥" : entry.state === "beku" ? "❄" : "·";
+    const label = entry.state === "belajar" ? "belajar" : entry.state === "beku" ? "freeze" : "kosong";
+    return `<span style="flex:1;display:flex;flex-direction:column;align-items:center;gap:0.25rem" aria-label="${weekday} ${entry.day}: ${label}${today ? " (hari ini)" : ""}">
+      <span aria-hidden="true" style="width:2rem;height:2rem;border-radius:999px;display:flex;align-items:center;justify-content:center;background:${bg};color:#fff;font-size:0.875rem;${today ? "box-shadow:0 0 0 2px transparent,0 0 0 4px #ffffff" : ""}">${icon}</span>
+      <span aria-hidden="true" style="font-size:0.6875rem;color:#ffffff;${today ? "font-weight:800" : "opacity:0.85"}">${weekday}</span>
+    </span>`;
+  }).join("");
+  return `<div role="img" aria-label="Minggu ini, Minggu sampai Sabtu: merah hari belajar, biru hari freeze, redup hari kosong" style="display:flex;gap:0.25rem;margin-top:0.875rem">${cells}</div>`;
+}
+
 function homeHtml(streak) {
   const overall = countsFor(allWords());
   const target = snapshot.dailyTarget;
@@ -593,14 +627,20 @@ function homeHtml(streak) {
     <div class="panel absen">
       <p style="margin:0;font-weight:700;font-size:1.125rem">Lanjut belajar</p>
       <p class="small muted" style="margin:0.25rem 0 0">
-        ${streak.studiedToday ? "Apimu sudah menyala hari ini." : streak.frozenToday ? "Hari ini dibekukan, apimu aman." : "Belajar sebentar hari ini supaya apimu menyala."}
+        ${streak.studiedToday ? "Apimu sudah menyala hari ini." : streak.frozenToday ? "Hari ini freeze, apimu aman." : "Belajar sebentar hari ini supaya apimu menyala."}
         Target hari ini ${streak.todayCards} dari ${target} kartu.
       </p>
       <div class="bar"><span class="hafal" style="width:${Math.min(100, (streak.todayCards / Math.max(target, 1)) * 100)}%"></span></div>
-      <p class="small" style="margin:0.75rem 0 0">
-        Api beruntun <strong>${streak.current} hari</strong> · rekor ${streak.best} hari<br />
-        ❄ Bekukan <strong>${snapshot.streak.freezeBalance}/3</strong> · otomatis terpakai kalau sehari tidak belajar
-      </p>
+      <div class="streak-card">
+        <p style="margin:0;display:flex;align-items:center;justify-content:space-between" aria-label="Api beruntun ${streak.current} hari, Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3">
+          <span aria-hidden="true" style="display:flex;align-items:center;gap:0.75rem">
+            <span style="width:4rem;height:4rem;border-radius:999px;background:#ffffff;display:flex;align-items:center;justify-content:center;font-size:2rem;box-shadow:0 6px 14px rgba(0,0,0,0.18)">${streak.frozenToday ? "❄" : "🔥"}</span>
+            <strong style="font-size:3rem;line-height:1">${streak.current}</strong>
+          </span>
+          <span aria-hidden="true" style="display:flex;align-items:center;gap:0.5rem;background:rgba(255,255,255,0.2);border-radius:999px;padding:0.5rem 0.875rem;font-size:1.5rem">❄ <strong>${streak.freezeUsedThisWeek}/3</strong></span>
+        </p>
+        ${weekStripHtml(streak)}
+      </div>
       <div class="actions-row">
         <button type="button" class="btn" data-action="start-study" data-deck="${deck}">Belajar ${esc(deck === "campur" ? "campuran" : deck === "ulang" ? "yang sulit" : deck === "sendiri" ? "kata sendiri" : deck)}</button>
         <button type="button" class="btn secondary" data-action="goto" data-tab="kuis">Kuis</button>
@@ -612,6 +652,7 @@ function homeHtml(streak) {
       const counts = countsFor(allWords().filter((word) => word.level === level && !word.isCustom));
       const pct = counts.total ? Math.round((counts.hafal / counts.total) * 100) : 0;
       return `<button type="button" class="level-row" data-action="start-study" data-deck="${level}">
+        <span class="level-badge" aria-hidden="true" style="color:var(--level-${level.toLowerCase()});background:color-mix(in srgb, var(--level-${level.toLowerCase()}) 16%, transparent)">${level}</span>
         <span class="grow">
           <span class="title">Level ${level}</span>
           <span class="small muted"> · ${counts.total.toLocaleString("id-ID")} kata · ${counts.hafal} hafal (${pct}%)</span>
@@ -870,7 +911,7 @@ function progressHtml(streak) {
     <div class="panel absen">
       <p style="margin:0">
         ${streak.frozenToday ? "❄" : "🔥"} Api beruntun <strong>${streak.current} hari</strong> · rekor ${streak.best} hari<br />
-        <span class="small">Hari ini ${streak.todayCards} dari ${snapshot.dailyTarget} kartu · ❄ bekukan ${snapshot.streak.freezeBalance}/3 otomatis</span>
+        <span class="small">Hari ini ${streak.todayCards} dari ${snapshot.dailyTarget} kartu · ❄ Freeze ${streak.freezeUsedThisWeek}/3</span>
       </p>
     </div>
     <div class="panel">
@@ -942,7 +983,7 @@ function accountHtml() {
         </div>` : ""}
         <div class="inner-box" role="status">
           <p style="margin:0;font-weight:700">${syncState === "syncing" ? "Sedang menyinkronkan progres..." : syncState === "synced" ? "Progres tersinkron" : syncState === "error" ? "Sinkronisasi belum berhasil" : "Sinkronisasi akun"}</p>
-          <p class="small muted" style="margin:0.25rem 0 0">${esc(syncMessage || "Progres hafalan, kata sulit, kata sendiri, streak, bekukan, target harian, dan hasil kuis mengikuti akun ini di ponsel dan laptop.")}${lastSyncedAt && syncState === "synced" ? ` Terakhir tersinkron pukul ${lastSyncedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}.` : ""}</p>
+          <p class="small muted" style="margin:0.25rem 0 0">${esc(syncMessage || "Progres hafalan, kata sulit, kata sendiri, streak, freeze, target harian, dan hasil kuis mengikuti akun ini di ponsel dan laptop.")}${lastSyncedAt && syncState === "synced" ? ` Terakhir tersinkron pukul ${lastSyncedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}.` : ""}</p>
           <button type="button" class="btn" data-action="sync-now" ${syncState === "syncing" ? "disabled" : ""} style="margin-top:0.6rem">Sinkronkan sekarang</button>
         </div>
         ${authError ? `<p class="error" role="alert">${esc(authError)}</p>` : ""}
@@ -962,7 +1003,6 @@ function accountHtml() {
   }
   return `<section aria-label="Akun">
     <h2 class="page">Akun</h2>
-    <p class="small muted" style="line-height:1.6">Masuk supaya progres hafalan, streak, bekukan, dan hasil kuismu sama di ponsel dan laptop. Progres yang sudah ada di perangkat ini akan digabung ke akunmu saat pertama kali masuk, tidak akan hilang.</p>
     <button type="button" class="google-btn" data-action="google-sign-in" ${authBusy ? "disabled" : ""} style="margin-top:1rem">
       ${googleMark()} Masuk dengan Google
     </button>
@@ -987,7 +1027,6 @@ function accountHtml() {
     </form>
     ${authMode === "masuk" ? `<button type="button" class="link-btn" data-action="auth-mode" data-mode="lupa">Lupa kata sandi?</button>` : ""}
     ${authMode === "lupa" ? `<button type="button" class="link-btn" data-action="auth-mode" data-mode="masuk">Kembali ke masuk</button>` : ""}
-    <p class="tiny" style="line-height:1.6">Kata sandimu dikelola Firebase Authentication dan tidak disimpan di web ini. Data progres di Firestore hanya bisa dibaca dan ditulis oleh akun pemiliknya.</p>
   </section>`;
 }
 
@@ -1207,8 +1246,20 @@ async function handleAction(action, element) {
       await runAuth(async () => {
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
-        const credential = await signInWithPopup(auth, provider);
-        return `Sudah masuk dengan Google sebagai ${credential.user.email}. Progresmu sedang disinkronkan.`;
+        try {
+          const credential = await signInWithPopup(auth, provider);
+          return `Sudah masuk dengan Google sebagai ${credential.user.email}. Progresmu sedang disinkronkan.`;
+        } catch (error) {
+          if (
+            error?.code === "auth/popup-blocked" ||
+            error?.code === "auth/popup-closed-by-user" ||
+            error?.code === "auth/cancelled-popup-request"
+          ) {
+            await signInWithRedirect(auth, provider);
+            return "Mengalihkan ke Google...";
+          }
+          throw error;
+        }
       });
       break;
     case "resend-verification":

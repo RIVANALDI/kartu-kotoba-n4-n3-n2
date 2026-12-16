@@ -22,12 +22,15 @@
   --card-accent: #0284c7;
   --card-dim: #4d6379;
   --flame: #d92d20;
-  --freeze: #0369a1;
+  --freeze: #2f5aa8;
   --absen-bg: #dcecf9;
   --absen-border: #a9cbe9;
   --absen-dim: #37536e;
   --radius: 14px;
   --shadow: 0 18px 40px rgba(24, 62, 102, 0.16), 0 3px 10px rgba(24, 62, 102, 0.1);
+  --streak-from: #9a3412; --streak-via: #ea580c; --streak-to: #d97706;
+  --level-n4: #2456a6; --level-n3: #4d7c0f; --level-n2: #8a6508;
+  --primary-from: #b93a22; --primary-to: #a9321c;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -49,11 +52,15 @@
     --bad: #ff8a8a;
     --card-bg: #eef5fb;
     --flame: #ff5040;
-    --freeze: #38bdf8;
+    --freeze: #8fb3e8;
     --absen-bg: #0b1e33;
     --absen-border: #26507c;
     --absen-dim: #b3cadd;
     --shadow: 0 22px 48px rgba(0, 8, 20, 0.6), 0 4px 14px rgba(0, 8, 20, 0.5);
+    --streak-from: #7c2d12; --streak-via: #c2410c; --streak-to: #ea580c;
+    --level-n4: #8fb3e8; --level-n3: #a3c96b; --level-n2: #e3b341;
+    --primary-from: #bf3b21; --primary-to: #a9321c;
+    --on-accent: #ffffff;
   }
 }
 * { box-sizing: border-box; }
@@ -286,3 +293,50 @@ footer.attribution a { color: var(--accent); }
 }
 
 @media (max-width: 479px) { header.topbar h1 span { display: none; } }
+
+/* Aksen keseluruhan */
+body {
+  background-image:
+    radial-gradient(560px 320px at 88% -6%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    radial-gradient(520px 300px at -12% 22%, color-mix(in srgb, #e8a0b4 14%, transparent), transparent 70%);
+  background-attachment: fixed;
+}
+.panel, .level-row, .stat { box-shadow: 0 10px 26px rgba(24, 62, 102, 0.12); transition: transform 0.25s ease, box-shadow 0.25s ease; }
+@media (hover: hover) { .panel:hover, .level-row:hover { transform: translateY(-1px); } button:hover { filter: brightness(1.06); } }
+.btn { background-image: linear-gradient(120deg, var(--primary-from), var(--primary-to)); color: #ffffff; box-shadow: 0 12px 26px rgba(3, 105, 161, 0.35); transition: transform 0.15s ease, filter 0.2s ease, box-shadow 0.2s ease; }
+.btn.secondary, .btn.danger { background-image: none; box-shadow: none; }
+.segmented button.active { background-image: linear-gradient(120deg, var(--primary-from), var(--primary-to)); color: #ffffff; box-shadow: 0 8px 18px rgba(3, 105, 161, 0.3); }
+.flashcard-face { background-image: linear-gradient(160deg, #ffffff 0%, var(--card-bg) 52%, #d7e9fa 100%); }
+.stat .num { font-size: 2rem; }
+.streak-card {
+  margin-top: 1rem; border-radius: 24px; padding: 1rem; color: #ffffff;
+  background: linear-gradient(120deg, var(--streak-from), var(--streak-via) 55%, var(--streak-to));
+  box-shadow: 0 18px 38px rgba(234, 88, 12, 0.32);
+}
+.level-badge {
+  flex: none; width: 2.5rem; height: 2.5rem; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 0.875rem; font-weight: 800; box-shadow: 0 4px 10px rgba(0,0,0,0.12);
+}
+@media (prefers-reduced-motion: reduce) { .panel, .level-row, .btn { transition: none; } }
+
+@keyframes rise-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes pop-in { 0% { transform: scale(0.96); } 60% { transform: scale(1.03); } 100% { transform: scale(1); } }
+@keyframes shake-x { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@keyframes float-y { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.panel, .level-row, .stat { animation: rise-in 0.5s cubic-bezier(0.2,0.7,0.2,1) backwards; }
+.quiz-option.correct { animation: pop-in 0.35s ease; }
+.quiz-option.wrong { animation: shake-x 0.35s ease; }
+.logo-badge {
+  position: relative; flex: none; width: 2.5rem; height: 2.5rem;
+  border-radius: 16px; display: flex; align-items: center; justify-content: center;
+  color: #ffffff; font-size: 1.25rem; font-weight: 800;
+  background: transparent; box-shadow: none;
+  
+  animation: float-y 3.2s ease-in-out infinite;
+}
+.bar > span { transition: width 0.7s cubic-bezier(0.2,0.7,0.2,1); }
+@media (prefers-reduced-motion: reduce) {
+  .panel, .level-row, .stat, .quiz-option.correct, .quiz-option.wrong, .logo-badge { animation: none; }
+  .bar > span { transition: none; }
+}
