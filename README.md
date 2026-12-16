@@ -3,6 +3,9 @@
 Web belajar kosakata bahasa Jepang tingkat JLPT N4, N3, dan N2 dengan arti
 berbahasa Indonesia. Ada flashcard bolak-balik, daftar kata, kuis, progres,
 api beruntun (streak), bekukan, target harian, dan kata buatan sendiri.
+Progres memakai Leitner box 0 sampai 6 (interval jatuh tempo 0, 1, 2, 4, 8,
+16, 30 hari): Belum hafal turun 1 box, Ragu naik 1, Hafal naik 2, dan kata
+benar-benar hafal hanya bila box minimal 5.
 
 Repository ini **private** dan berisi versi mandiri yang bisa dideploy ke
 Firebase Hosting. Progres pengguna tidak disimpan di repository ini.

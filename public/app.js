@@ -134,12 +134,115 @@ function emptySnapshot() {
   };
 }
 
+/* Sistem progres Leitner per kata: box 0 sampai 6, interval jatuh
+   tempo 0, 1, 2, 4, 8, 16, 30 hari. Belum hafal turun 1 box dan
+   jatuh tempo sekarang, Ragu naik 1, Hafal naik 2. Benar-benar
+   hafal hanya box minimal 5. */
+const LEITNER_INTERVAL_DAYS = [0, 1, 2, 4, 8, 16, 30];
+const DAY_MS = 86400000;
+
+function clampBox(box) {
+  return Math.min(6, Math.max(0, Math.trunc(Number(box) || 0)));
+}
+
+function derivedStatus(entry) {
+  if (!entry || !entry.seen) return null;
+  if (clampBox(entry.box) >= 5) return "hafal";
+  if (entry.lastResult === "salah") return "belum";
+  return "ragu";
+}
+
+/* Entri lama tanpa field Leitner dipetakan tanpa menghapus progres:
+   hafal lama box 5, ragu box 3, belum box 1 hasil terakhir salah. */
+function normalizeProgressEntry(entry) {
+  if (entry.box !== undefined && entry.box !== null) {
+    return {
+      ...entry,
+      box: clampBox(entry.box),
+      dueAt: entry.dueAt ?? null,
+      correctCount: Math.max(0, entry.correctCount ?? 0),
+      wrongCount: Math.max(0, entry.wrongCount ?? 0),
+      lastResult: entry.lastResult ?? null,
+      seen: entry.seen ?? true,
+    };
+  }
+  const updated = Date.parse(entry.updatedAt) || Date.now();
+  if (entry.status === "hafal") {
+    return { ...entry, box: 5, dueAt: new Date(updated + 16 * DAY_MS).toISOString(), correctCount: 1, wrongCount: 0, lastResult: "benar", seen: true };
+  }
+  if (entry.status === "ragu") {
+    return { ...entry, box: 3, dueAt: new Date(updated + 4 * DAY_MS).toISOString(), correctCount: 1, wrongCount: 0, lastResult: "benar", seen: true };
+  }
+  return { ...entry, box: 1, dueAt: new Date(updated + DAY_MS).toISOString(), correctCount: 0, wrongCount: 1, lastResult: "salah", seen: true };
+}
+
+function normalizeSnapshot(value) {
+  const snap = { ...emptySnapshot(), ...value };
+  snap.progress = (snap.progress ?? []).map(normalizeProgressEntry);
+  return snap;
+}
+
+function gradeEntry(prev, grade, now = Date.now()) {
+  const base = prev ?? {
+    box: 0, dueAt: null, correctCount: 0, wrongCount: 0,
+    lastResult: null, seen: false, reviews: 0,
+  };
+  const boxBefore = clampBox(base.box);
+  let next;
+  if (grade === "belum") {
+    next = {
+      ...base,
+      box: clampBox(boxBefore - 1),
+      dueAt: new Date(now).toISOString(),
+      wrongCount: (base.wrongCount ?? 0) + 1,
+      lastResult: "salah",
+    };
+  } else {
+    const box = clampBox(boxBefore + (grade === "hafal" ? 2 : 1));
+    next = {
+      ...base,
+      box,
+      dueAt: new Date(now + LEITNER_INTERVAL_DAYS[box] * DAY_MS).toISOString(),
+      correctCount: (base.correctCount ?? 0) + 1,
+      lastResult: "benar",
+    };
+  }
+  next.seen = true;
+  next.reviews = (base.reviews ?? 0) + 1;
+  next.updatedAt = new Date(now).toISOString();
+  next.status = derivedStatus(next);
+  return next;
+}
+
+function queueGroup(entry, now) {
+  if (!entry || !entry.seen) return 0;
+  if (entry.lastResult === "salah") return 1;
+  if (!entry.dueAt || Date.parse(entry.dueAt) <= now) return 2;
+  return 3;
+}
+
+function compareQueue(a, b, now) {
+  const groupA = queueGroup(a, now);
+  const groupB = queueGroup(b, now);
+  if (groupA !== groupB) return groupA - groupB;
+  if (groupA === 1 && (a.wrongCount ?? 0) !== (b.wrongCount ?? 0)) {
+    return (b.wrongCount ?? 0) - (a.wrongCount ?? 0);
+  }
+  if (groupA >= 2) {
+    const dueA = a.dueAt ? Date.parse(a.dueAt) : Number.NEGATIVE_INFINITY;
+    const dueB = b.dueAt ? Date.parse(b.dueAt) : Number.NEGATIVE_INFINITY;
+    if (dueA !== dueB) return dueA - dueB;
+    if (clampBox(a.box) !== clampBox(b.box)) return clampBox(a.box) - clampBox(b.box);
+  }
+  return 0;
+}
+
 function loadLocalSnapshot() {
   try {
     const raw = window.localStorage.getItem(LOCAL_KEY);
     if (!raw) return emptySnapshot();
     const parsed = JSON.parse(raw);
-    return { ...emptySnapshot(), ...parsed };
+    return normalizeSnapshot(parsed);
   } catch {
     return emptySnapshot();
   }
@@ -205,18 +308,45 @@ async function pushCloud() {
   if (tab === "akun") render();
 }
 
+/* Gabung antarperangkat dengan nilai Leitner aman tertinggi: box dan
+   counter diambil yang terbesar, seen OR, jatuh tempo mengikuti box
+   tertinggi, hasil terakhir dari penilaian paling baru. */
 function mergeSnapshots(a, b) {
   const progressByWord = new Map();
-  for (const entry of [...a.progress, ...b.progress]) {
+  for (const rawEntry of [...a.progress, ...b.progress]) {
+    const entry = normalizeProgressEntry(rawEntry);
     const existing = progressByWord.get(entry.wordId);
-    if (!existing || Date.parse(entry.updatedAt) > Date.parse(existing.updatedAt)) {
-      progressByWord.set(entry.wordId, {
-        ...entry,
-        reviews: Math.max(entry.reviews, existing?.reviews ?? 0),
-      });
-    } else {
-      existing.reviews = Math.max(existing.reviews, entry.reviews);
+    if (!existing) {
+      progressByWord.set(entry.wordId, { ...entry });
+      continue;
     }
+    const box = Math.max(clampBox(existing.box), clampBox(entry.box));
+    const dueCandidates = [existing, entry]
+      .filter((item) => clampBox(item.box) === box && item.dueAt)
+      .map((item) => Date.parse(item.dueAt));
+    const entryNewer = Date.parse(entry.updatedAt) > Date.parse(existing.updatedAt);
+    const merged = {
+      ...existing,
+      box,
+      dueAt: dueCandidates.length
+        ? new Date(Math.min(...dueCandidates)).toISOString()
+        : (existing.dueAt ?? entry.dueAt ?? null),
+      correctCount: Math.max(existing.correctCount ?? 0, entry.correctCount ?? 0),
+      wrongCount: Math.max(existing.wrongCount ?? 0, entry.wrongCount ?? 0),
+      lastResult:
+        Date.parse(entry.updatedAt) === Date.parse(existing.updatedAt)
+          ? existing.lastResult === "salah" || entry.lastResult === "salah"
+            ? "salah"
+            : (existing.lastResult ?? entry.lastResult ?? null)
+          : entryNewer
+            ? (entry.lastResult ?? null)
+            : (existing.lastResult ?? null),
+      seen: Boolean(existing.seen || entry.seen),
+      reviews: Math.max(existing.reviews, entry.reviews),
+      updatedAt: entryNewer ? entry.updatedAt : existing.updatedAt,
+    };
+    merged.status = derivedStatus(merged);
+    progressByWord.set(entry.wordId, merged);
   }
   const daysByDay = new Map();
   for (const entry of [...a.studyDays, ...b.studyDays]) {
@@ -313,8 +443,8 @@ function deckWords(whichDeck) {
   if (whichDeck === "sendiri") return words.filter((word) => word.isCustom);
   if (whichDeck === "ulang") {
     return words.filter((word) => {
-      const status = progress.get(word.id)?.status;
-      return status === "belum" || status === "ragu";
+      const entry = progress.get(word.id);
+      return entry?.seen && (clampBox(entry.box) < 5 || entry.lastResult === "salah");
     });
   }
   if (whichDeck === "campur") return words;
@@ -323,12 +453,26 @@ function deckWords(whichDeck) {
 
 function countsFor(words) {
   const progress = progressByWord();
-  const counts = { total: words.length, belum: 0, ragu: 0, hafal: 0, baru: 0 };
+  const counts = {
+    total: words.length, belum: 0, ragu: 0, hafal: 0, baru: 0,
+    dipelajari: 0, benar: 0, salah: 0, akurasi: null, jatuhTempo: 0,
+  };
+  const now = Date.now();
   for (const word of words) {
-    const status = progress.get(word.id)?.status;
-    if (status) counts[status] += 1;
-    else counts.baru += 1;
+    const entry = progress.get(word.id);
+    const status = derivedStatus(entry);
+    if (!status) {
+      counts.baru += 1;
+      continue;
+    }
+    counts[status] += 1;
+    counts.dipelajari += 1;
+    counts.benar += entry.correctCount ?? 0;
+    counts.salah += entry.wrongCount ?? 0;
+    if (entry.dueAt && Date.parse(entry.dueAt) <= now) counts.jatuhTempo += 1;
   }
+  const answered = counts.benar + counts.salah;
+  counts.akurasi = answered > 0 ? Math.round((counts.benar / answered) * 100) : null;
   return counts;
 }
 
@@ -500,19 +644,11 @@ function recordStudyDay(cards = 0) {
 }
 
 function markWord(wordId, status) {
-  const existing = snapshot.progress.find((entry) => entry.wordId === wordId);
-  if (existing) {
-    existing.status = status;
-    existing.reviews += 1;
-    existing.updatedAt = new Date().toISOString();
-  } else {
-    snapshot.progress.push({
-      wordId,
-      status,
-      reviews: 1,
-      updatedAt: new Date().toISOString(),
-    });
-  }
+  const index = snapshot.progress.findIndex((entry) => entry.wordId === wordId);
+  const prev = index >= 0 ? normalizeProgressEntry(snapshot.progress[index]) : null;
+  const next = { wordId, ...gradeEntry(prev, status) };
+  if (index >= 0) snapshot.progress[index] = next;
+  else snapshot.progress.push(next);
   recordStudyDay(1);
   saveLocal();
 }
@@ -675,8 +811,8 @@ function homeHtml(streak) {
         : `<p class="tiny" style="margin:0.75rem 0 0">Belum masuk akun. <button type="button" data-action="goto" data-tab="akun" style="border:0;background:transparent;color:var(--accent);font-weight:700;padding:0;min-height:0">Masuk</button> supaya progresmu sama di ponsel dan laptop.</p>`}
     </div>
     <div class="grid-2">
-      <div class="stat"><div class="num">${(overall.belum + overall.ragu + overall.hafal).toLocaleString("id-ID")}</div><div class="small muted">sudah dipelajari</div></div>
-      <div class="stat"><div class="num">${overall.hafal.toLocaleString("id-ID")}</div><div class="small muted">sudah hafal</div></div>
+      <div class="stat"><div class="num">${overall.dipelajari.toLocaleString("id-ID")}</div><div class="small muted">sudah dipelajari</div></div>
+      <div class="stat"><div class="num">${overall.hafal.toLocaleString("id-ID")}</div><div class="small muted">benar-benar hafal</div></div>
     </div>
   </section>`;
 }
@@ -685,14 +821,10 @@ function startStudy(whichDeck) {
   deck = whichDeck;
   const pool = deckWords(deck);
   const progress = progressByWord();
-  const byStatus = (status) =>
-    shuffle(pool.filter((word) => (progress.get(word.id)?.status ?? null) === status));
-  studyQueue = [
-    ...byStatus("belum"),
-    ...byStatus("ragu"),
-    ...byStatus(null),
-    ...byStatus("hafal"),
-  ].slice(0, 20);
+  const now = Date.now();
+  studyQueue = shuffle(pool)
+    .sort((a, b) => compareQueue(progress.get(a.id), progress.get(b.id), now))
+    .slice(0, 20);
   studyAdvanceToken += 1;
   studyAdvancing = false;
   studyResetting = false;
@@ -767,7 +899,7 @@ function listHtml() {
   let words = deckWords(deck);
   if (listStatus !== "semua") {
     words = words.filter((word) => {
-      const status = progress.get(word.id)?.status ?? "baru";
+      const status = derivedStatus(progress.get(word.id)) ?? "baru";
       return status === listStatus;
     });
   }
@@ -794,7 +926,8 @@ function listHtml() {
     ${showAddForm ? addWordFormHtml() : ""}
     <div>
       ${shown.map((word) => {
-        const status = progress.get(word.id)?.status;
+        const entry = progress.get(word.id);
+        const status = derivedStatus(entry);
         const expanded = expandedId === word.id;
         return `
         <button type="button" class="word-row" data-action="expand" data-id="${esc(word.id)}" aria-expanded="${expanded}">
@@ -807,6 +940,7 @@ function listHtml() {
         ${expanded ? `<div class="word-detail">
           <p style="margin:0"><strong>${esc(word.word)}</strong> · ${esc(word.reading)}${word.romaji ? ` · ${esc(word.romaji)}` : ""} · ${esc(word.level)}${word.isCustom ? " · kata sendiri" : ""}</p>
           <p style="margin:0.4rem 0 0">${esc(word.meanings.join("; "))}</p>
+          <p class="small muted" style="margin:0.4rem 0 0">${entry?.seen ? `Box ${clampBox(entry.box)} dari 6 · benar ${entry.correctCount ?? 0} · salah ${entry.wrongCount ?? 0}` : "Belum pernah dilihat"}</p>
           ${word.exampleJa ? `<p style="margin:0.6rem 0 0;line-height:1.9">${furigana && word.exampleFurigana ? furiganaHtml(word.exampleFurigana) : esc(word.exampleJa)}</p>` : ""}
           ${word.exampleId ? `<p class="small muted" style="margin:0.2rem 0 0">${esc(word.exampleId)}</p>` : ""}
           <div class="actions-row">
@@ -917,8 +1051,17 @@ function progressHtml(streak) {
   const overall = countsFor(allWords());
   const progress = progressByWord();
   const hardest = allWords()
-    .filter((word) => ["belum", "ragu"].includes(progress.get(word.id)?.status))
-    .sort((a, b) => (progress.get(b.id)?.reviews ?? 0) - (progress.get(a.id)?.reviews ?? 0))
+    .filter((word) => {
+      const entry = progress.get(word.id);
+      return entry?.seen && (clampBox(entry.box) < 5 || entry.lastResult === "salah");
+    })
+    .sort((a, b) => {
+      const ea = progress.get(a.id);
+      const eb = progress.get(b.id);
+      const salahA = ea.lastResult === "salah" ? 0 : 1;
+      const salahB = eb.lastResult === "salah" ? 0 : 1;
+      return salahA - salahB || (eb.wrongCount ?? 0) - (ea.wrongCount ?? 0) || clampBox(ea.box) - clampBox(eb.box);
+    })
     .slice(0, 12);
   const quizTotal = snapshot.quiz.reduce((sum, entry) => sum + entry.total, 0);
   const quizCorrect = snapshot.quiz.reduce((sum, entry) => sum + entry.correct, 0);
@@ -928,9 +1071,12 @@ function progressHtml(streak) {
       <p style="margin:0;font-weight:700">Keseluruhan</p>
       ${segmentedBar(overall)}
       <p class="small muted" style="margin:0.5rem 0 0">
-        ${overall.hafal.toLocaleString("id-ID")} hafal · ${overall.ragu.toLocaleString("id-ID")} ragu ·
-        ${overall.belum.toLocaleString("id-ID")} belum hafal · ${overall.baru.toLocaleString("id-ID")} belum dipelajari
-        dari ${overall.total.toLocaleString("id-ID")} kata
+        ${overall.dipelajari.toLocaleString("id-ID")} sudah dipelajari ·
+        ${overall.hafal.toLocaleString("id-ID")} benar-benar hafal (box 5+) ·
+        ${overall.ragu.toLocaleString("id-ID")} masih dipelajari ·
+        ${overall.belum.toLocaleString("id-ID")} belum hafal ·
+        ${overall.baru.toLocaleString("id-ID")} belum pernah dilihat
+        dari ${overall.total.toLocaleString("id-ID")} kata${overall.akurasi !== null ? ` · akurasi jawaban ${overall.akurasi}%` : ""}${overall.jatuhTempo > 0 ? ` · ${overall.jatuhTempo.toLocaleString("id-ID")} jatuh tempo` : ""}
       </p>
     </div>
     <h3 style="margin:1.25rem 0 0;font-size:1rem">Per level</h3>
@@ -941,7 +1087,7 @@ function progressHtml(streak) {
         <span class="level-badge" aria-hidden="true" style="color:var(--level-${level.toLowerCase()});background:color-mix(in srgb, var(--level-${level.toLowerCase()}) 16%, transparent)">${level}</span>
         <span class="grow">
           ${segmentedBar(counts)}
-          <span class="compact-level-sub" style="display:block">${counts.hafal.toLocaleString("id-ID")} hafal dari ${counts.total.toLocaleString("id-ID")} kata</span>
+          <span class="compact-level-sub" style="display:block">${counts.hafal.toLocaleString("id-ID")} hafal · ${counts.dipelajari.toLocaleString("id-ID")} dipelajari dari ${counts.total.toLocaleString("id-ID")} kata</span>
         </span>
         <span class="level-percent" style="color:var(--level-${level.toLowerCase()})">${pct}%</span>
       </button>`;
@@ -953,7 +1099,7 @@ function progressHtml(streak) {
       </p>
     </div>
     ${hardest.length ? `<div class="panel"><p style="margin:0;font-weight:700">Paling perlu diulang</p>
-      ${hardest.map((word) => `<p class="small" style="margin:0.5rem 0 0"><span class="status-dot dot-${progress.get(word.id).status}"></span><strong>${esc(word.word)}</strong> · ${esc(word.reading)} · ${esc(word.meanings.join("; "))}</p>`).join("")}
+      ${hardest.map((word) => { const entry = progress.get(word.id); return `<p class="small" style="margin:0.5rem 0 0"><span class="status-dot dot-${derivedStatus(entry)}"></span><strong>${esc(word.word)}</strong> · ${esc(word.reading)} · ${esc(word.meanings.join("; "))} · box ${clampBox(entry.box)} · salah ${entry.wrongCount ?? 0} kali</p>`; }).join("")}
       <button type="button" class="btn secondary" data-action="start-study" data-deck="ulang" style="margin-top:0.75rem">Ulangi yang sulit</button></div>` : ""}
     <footer class="attribution">
       Daftar kata, cara baca, dan contoh kalimat dari OpenJLPT (berdasarkan JMdict dan Tatoeba), lisensi CC BY-SA 4.0.
@@ -1252,9 +1398,12 @@ async function handleAction(action, element) {
       render();
       break;
     case "quiz-pick": {
+      if (quizPicked !== null) break;
       const index = Number(element.dataset.index);
       quizPicked = index;
-      if (index === quizQuestions[quizIndex].answerIndex) quizScore += 1;
+      const correct = index === quizQuestions[quizIndex].answerIndex;
+      if (correct) quizScore += 1;
+      markWord(quizQuestions[quizIndex].card.id, correct ? "hafal" : "belum");
       render();
       break;
     }
