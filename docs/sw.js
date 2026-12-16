@@ -3,12 +3,12 @@
    sudah terinstal tetap bisa dibuka dan dipakai tanpa koneksi.
    Progres tetap di localStorage dan tidak disentuh service worker. */
 
-const CACHE = "kotoba-pwa-v3";
+const CACHE = "kotoba-pwa-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css?v=2",
-  "./app.js?v=2",
+  "./app.js?v=3",
   "./bundle.js?v=2",
   "./vocab.json",
   "./manifest.webmanifest",

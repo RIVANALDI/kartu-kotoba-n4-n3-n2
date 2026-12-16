@@ -961,13 +961,13 @@ function authHeaders(extra = {}) {
   };
 }
 
-function friendlyAuthError(message) {
+function friendlyAuthError(message, context = "") {
   const text = String(message ?? "").toLowerCase();
   if (text.includes("invalid login credentials")) {
     return "Email atau kata sandinya belum cocok. Coba periksa lagi ya.";
   }
   if (text.includes("email not confirmed")) {
-    return "Emailnya belum dikonfirmasi. Buka tautan konfirmasi di email kamu dulu ya.";
+    return "Akun lama ini belum aktif. Gunakan Lupa kata sandi untuk membuat kata sandi baru, setelah itu kamu bisa langsung masuk.";
   }
   if (text.includes("already registered") || text.includes("already exists")) {
     return "Email ini sudah terdaftar. Langsung masuk saja ya.";
@@ -975,8 +975,14 @@ function friendlyAuthError(message) {
   if (text.includes("password should be") || text.includes("weak password")) {
     return "Kata sandinya minimal 6 karakter ya.";
   }
-  if (text.includes("rate limit") || text.includes("too many")) {
-    return "Terlalu sering mencoba. Tunggu sebentar, lalu coba lagi ya.";
+  /* Pesan batas email hanya untuk lupa kata sandi, satu-satunya alur
+     yang masih mengirim email. Daftar dan masuk tidak mengirim email,
+     jadi tidak boleh mentok di pesan ini. */
+  if (
+    context === "lupa" &&
+    (text.includes("rate limit") || text.includes("too many"))
+  ) {
+    return "Terlalu sering mencoba. Batas pengiriman email sedang tercapai, tunggu sebentar lalu minta tautan lagi ya.";
   }
   if (text.includes("invalid email") || text.includes("unable to validate email")) {
     return "Alamat emailnya sepertinya belum benar.";
@@ -984,7 +990,7 @@ function friendlyAuthError(message) {
   return "Ada kendala jaringan atau server. Coba lagi sebentar ya.";
 }
 
-async function supabaseRequest(path, options = {}) {
+async function supabaseRequest(path, options = {}, context = "") {
   const response = await nativeFetch(`${SUPABASE_URL}${path}`, options);
   const text = await response.text();
   let body = null;
@@ -996,7 +1002,9 @@ async function supabaseRequest(path, options = {}) {
   if (!response.ok) {
     const message =
       body?.msg ?? body?.message ?? body?.error_description ?? body?.error ?? text;
-    throw new Error(friendlyAuthError(message));
+    const error = new Error(friendlyAuthError(message, context));
+    error.authMessage = String(message ?? "");
+    throw error;
   }
   return body;
 }
@@ -1005,32 +1013,67 @@ function redirectTarget() {
   return `${window.location.origin}${window.location.pathname}`;
 }
 
+/* Konfirmasi email dimatikan di Supabase: daftar langsung mengembalikan
+   sesi aktif dan tidak mengirim email apa pun, jadi pendaftaran tidak
+   bisa kena batas email. */
 async function signUp(email, password) {
   const body = await supabaseRequest(
-    `/auth/v1/signup?redirect_to=${encodeURIComponent(redirectTarget())}`,
+    "/auth/v1/signup",
     {
       method: "POST",
       headers: authHeaders(),
       body: JSON.stringify({ email, password }),
     },
+    "daftar",
   );
   if (body?.access_token && body?.user) {
     saveSession(body);
     await pullMergePush();
     return "masuk";
   }
-  return "konfirmasi";
+  /* Jaga-jaga bila server tidak mengembalikan sesi: langsung masuk
+     dengan kredensial yang baru dibuat. */
+  return rawSignIn(email, password);
 }
 
-async function signIn(email, password) {
-  const body = await supabaseRequest("/auth/v1/token?grant_type=password", {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify({ email, password }),
-  });
+async function rawSignIn(email, password) {
+  const body = await supabaseRequest(
+    "/auth/v1/token?grant_type=password",
+    {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ email, password }),
+    },
+    "masuk",
+  );
   saveSession(body);
   await pullMergePush();
   return "masuk";
+}
+
+async function signIn(email, password) {
+  try {
+    return await rawSignIn(email, password);
+  } catch (error) {
+    /* Akun lama yang dibuat saat konfirmasi email masih menyala bisa
+       belum aktif. Daftar ulang dengan email dan kata sandi yang sama
+       mengaktifkannya langsung tanpa email; bila server menolak,
+       arahkan ke lupa kata sandi. */
+    if (
+      String(error?.authMessage ?? "")
+        .toLowerCase()
+        .includes("email not confirmed")
+    ) {
+      try {
+        return await signUp(email, password);
+      } catch {
+        throw new Error(
+          "Akun lama ini belum aktif. Gunakan Lupa kata sandi untuk membuat kata sandi baru, setelah itu kamu bisa langsung masuk.",
+        );
+      }
+    }
+    throw error;
+  }
 }
 
 async function requestPasswordReset(email) {
@@ -1041,6 +1084,7 @@ async function requestPasswordReset(email) {
       headers: authHeaders(),
       body: JSON.stringify({ email }),
     },
+    "lupa",
   );
 }
 
@@ -1085,8 +1129,9 @@ async function ensureFreshSession() {
   return session;
 }
 
-/* Tautan konfirmasi email dan lupa kata sandi kembali ke halaman ini
-   dengan token di fragment URL. Ambil sesinya, lalu bersihkan URL. */
+/* Tautan lupa kata sandi (dan tautan konfirmasi lama) kembali ke
+   halaman ini dengan token di fragment URL. Ambil sesinya, lalu
+   bersihkan URL. */
 function consumeAuthCallback() {
   if (!window.location.hash.includes("access_token=")) return;
   const params = new URLSearchParams(window.location.hash.slice(1));
@@ -1103,7 +1148,7 @@ function consumeAuthCallback() {
   accountNotice =
     type === "recovery"
       ? "Buat kata sandi baru untuk akun kamu ya."
-      : "Email berhasil dikonfirmasi. Kamu sudah masuk.";
+      : "Kamu sudah masuk.";
   void (async () => {
     try {
       const user = await supabaseRequest("/auth/v1/user", {
@@ -1467,7 +1512,7 @@ function renderAccountView() {
       </div>
       <form data-account-form="${daftar ? "daftar" : "masuk"}" style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
         <p style="margin:0;font-weight:700">${daftar ? "Buat akun" : "Masuk dengan email"}</p>
-        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">${daftar ? "Setelah daftar, konfirmasi email yang kami kirim. Progres di browser ini akan digabung ke akun kamu." : "Progres kamu akan tersinkron antarperangkat dan tetap aman di browser ini."}</p>
+        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">${daftar ? "Daftar langsung masuk, tanpa konfirmasi email. Progres di browser ini akan digabung ke akun kamu." : "Progres kamu akan tersinkron antarperangkat dan tetap aman di browser ini."}</p>
         <label style="${labelStyle}">Email
           <input name="email" type="email" required autocomplete="email" placeholder="nama@email.com" style="${inputStyle};margin-top:0.35rem" />
         </label>
@@ -1525,15 +1570,10 @@ function bindAccountView(overlay) {
       accountNotice = "";
       try {
         if (form.dataset.accountForm === "daftar") {
-          const result = await signUp(email, password);
-          if (result === "konfirmasi") {
-            accountMode = "masuk";
-            accountNotice =
-              "Akun dibuat. Buka email kamu dan ketuk tautan konfirmasinya, lalu masuk di sini ya.";
-            renderAccountView();
-          } else {
-            window.location.reload();
-          }
+          /* Sesi langsung aktif setelah daftar, muat ulang supaya
+             tampilan memakai progres akun yang baru digabung. */
+          await signUp(email, password);
+          window.location.reload();
         } else if (form.dataset.accountForm === "masuk") {
           await signIn(email, password);
           window.location.reload();

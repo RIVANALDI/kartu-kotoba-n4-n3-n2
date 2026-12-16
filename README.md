@@ -21,7 +21,8 @@ dan hasil kuis disimpan lokal di browser yang dipakai lewat
 `localStorage`.
 
 Bila masuk dengan email lewat tombol **Masuk** atau tab **Akun**
-(Supabase Auth, dengan konfirmasi email dan lupa kata sandi), snapshot
+(Supabase Auth, daftar langsung masuk tanpa konfirmasi email, lupa
+kata sandi tetap lewat tautan email), snapshot
 progres disinkronkan ke tabel `kotoba_progress` yang dilindungi Row
 Level Security per pengguna. Saat pertama masuk, progres lokal dan
 progres di akun digabung tanpa membuang salah satunya, jadi progres
