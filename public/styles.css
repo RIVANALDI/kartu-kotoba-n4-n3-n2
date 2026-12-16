@@ -251,17 +251,8 @@ input.text, select.text {
 .level-row .grow { flex: 1; min-width: 0; }
 .level-row .title { font-weight: 700; }
 .level-percent { flex: none; font-weight: 800; font-variant-numeric: tabular-nums; }
-.compact-levels { padding: 0.25rem 0.75rem; }
-.compact-level-row { display: flex; align-items: center; gap: 0.65rem; padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
-.compact-level-row:last-child { border-bottom: 0; }
-.compact-level-main { flex: 1; min-width: 0; }
-.compact-level-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
-.compact-level-stats { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 0.75rem; }
 .compact-level-sub { margin-top: 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 0.75rem; }
 .small-learn-btn { flex: none; min-height: 2.75rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); padding: 0.45rem 0.7rem; font-weight: 700; }
-.streak-summary { padding: 0.75rem 1rem; }
-.streak-summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; gap: 0.5rem; text-align: center; }
-.streak-summary-grid button { border: 0; background: transparent; color: inherit; font: inherit; font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; padding: 0.25rem; }
 .streak-sheet-overlay { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; }
 .streak-sheet-backdrop { position: absolute; inset: 0; border: 0; background: rgba(0,0,0,0.6); }
 .streak-sheet { position: relative; width: min(28rem, 100%); border: 1px solid var(--border-strong); border-radius: 24px 24px 0 0; background: var(--surface-overlay); color: var(--text); padding: 1rem 1.25rem calc(1rem + env(safe-area-inset-bottom)); box-shadow: var(--shadow); }

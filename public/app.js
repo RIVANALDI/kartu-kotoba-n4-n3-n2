@@ -660,8 +660,10 @@ function homeHtml(streak) {
             <span aria-hidden="true" style="width:3.5rem;height:3.5rem;border-radius:999px;background:#ffffff;display:flex;align-items:center;justify-content:center;font-size:1.75rem;box-shadow:0 6px 14px rgba(0,0,0,0.18)">${streak.frozenToday ? "❄" : "🔥"}</span>
             <strong aria-hidden="true" style="font-size:2.25rem;line-height:1">${streak.current}</strong>
           </button>
-          <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Rekor terbaik ${streak.best} hari. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.625rem;font-size:1.25rem">🏆 <strong aria-hidden="true">${streak.best}</strong></button>
-          <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.75rem;font-size:1.25rem">❄ <strong aria-hidden="true">${streak.freezeUsedThisWeek}/3</strong></button>
+          <div style="display:flex;flex-direction:column;align-items:stretch;gap:0.375rem;flex:none">
+            <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Rekor terbaik ${streak.best} hari. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;justify-content:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.75rem;font-size:1.25rem">🏆 <strong aria-hidden="true">${streak.best}</strong></button>
+            <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3. Ketuk untuk penjelasan ikon streak." style="display:flex;align-items:center;justify-content:center;gap:0.375rem;border:0;background:rgba(255,255,255,0.2);color:#ffffff;border-radius:999px;padding:0.5rem 0.75rem;font-size:1.25rem">❄ <strong aria-hidden="true">${streak.freezeUsedThisWeek}/3</strong></button>
+          </div>
         </div>
         ${weekStripHtml(streak)}
       </div>
@@ -672,18 +674,6 @@ function homeHtml(streak) {
       ${user ? `<p class="tiny" style="margin:0.75rem 0 0">Masuk sebagai ${esc(user.email ?? "")} · ${syncState === "synced" ? "progres tersinkron" : syncState === "syncing" ? "sedang menyinkronkan" : "sinkronisasi akun aktif"}</p>`
         : `<p class="tiny" style="margin:0.75rem 0 0">Belum masuk akun. <button type="button" data-action="goto" data-tab="akun" style="border:0;background:transparent;color:var(--accent);font-weight:700;padding:0;min-height:0">Masuk</button> supaya progresmu sama di ponsel dan laptop.</p>`}
     </div>
-    ${LEVELS.map((level) => {
-      const counts = countsFor(allWords().filter((word) => word.level === level && !word.isCustom));
-      const pct = counts.total ? Math.round((counts.hafal / counts.total) * 100) : 0;
-      return `<button type="button" class="level-row" data-action="start-study" data-deck="${level}" aria-label="Belajar level ${level}, ${counts.total} kata, ${pct} persen sudah hafal">
-        <span class="level-badge" aria-hidden="true" style="color:var(--level-${level.toLowerCase()});background:color-mix(in srgb, var(--level-${level.toLowerCase()}) 16%, transparent)">${level}</span>
-        <span class="grow">
-          ${segmentedBar(counts)}
-          <span class="compact-level-sub" style="display:block">${counts.hafal.toLocaleString("id-ID")} hafal dari ${counts.total.toLocaleString("id-ID")} kata</span>
-        </span>
-        <span class="level-percent" style="color:var(--level-${level.toLowerCase()})">${pct}%</span>
-      </button>`;
-    }).join("")}
     <div class="grid-2">
       <div class="stat"><div class="num">${(overall.belum + overall.ragu + overall.hafal).toLocaleString("id-ID")}</div><div class="small muted">sudah dipelajari</div></div>
       <div class="stat"><div class="num">${overall.hafal.toLocaleString("id-ID")}</div><div class="small muted">sudah hafal</div></div>
@@ -934,14 +924,6 @@ function progressHtml(streak) {
   const quizCorrect = snapshot.quiz.reduce((sum, entry) => sum + entry.correct, 0);
   return `<section aria-label="Progres belajar">
     <h2 class="page">Progres belajar</h2>
-    <div class="panel absen streak-summary">
-      <div class="streak-summary-grid">
-        <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Api beruntun ${streak.current} hari. Ketuk untuk penjelasan ikon streak.">${streak.frozenToday ? "❄" : "🔥"} ${streak.current}</button>
-        <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Rekor terbaik ${streak.best} hari. Ketuk untuk penjelasan ikon streak.">🏆 ${streak.best}</button>
-        <button type="button" data-action="streak-explain" aria-haspopup="dialog" aria-label="Freeze terpakai minggu ini ${streak.freezeUsedThisWeek} dari 3. Ketuk untuk penjelasan ikon streak.">❄ ${streak.freezeUsedThisWeek}/3</button>
-      </div>
-      ${weekStripHtml(streak)}
-    </div>
     <div class="panel">
       <p style="margin:0;font-weight:700">Keseluruhan</p>
       ${segmentedBar(overall)}
@@ -952,25 +934,18 @@ function progressHtml(streak) {
       </p>
     </div>
     <h3 style="margin:1.25rem 0 0;font-size:1rem">Per level</h3>
-    <div class="panel compact-levels">
     ${LEVELS.map((level) => {
       const counts = countsFor(allWords().filter((word) => word.level === level && !word.isCustom));
       const pct = counts.total ? Math.round((counts.hafal / counts.total) * 100) : 0;
-      const sisa = counts.total - counts.hafal;
-      return `<div class="compact-level-row">
+      return `<button type="button" class="level-row" data-action="start-study" data-deck="${level}" aria-label="Belajar level ${level}, ${counts.total} kata, ${pct} persen sudah hafal">
         <span class="level-badge" aria-hidden="true" style="color:var(--level-${level.toLowerCase()});background:color-mix(in srgb, var(--level-${level.toLowerCase()}) 16%, transparent)">${level}</span>
-        <div class="compact-level-main">
-          <div class="compact-level-top">
-            <span class="compact-level-stats">${counts.hafal.toLocaleString("id-ID")} hafal · ${counts.ragu.toLocaleString("id-ID")} ragu · ${counts.belum.toLocaleString("id-ID")} belum</span>
-            <span class="level-percent" style="color:var(--level-${level.toLowerCase()})">${pct}%</span>
-          </div>
+        <span class="grow">
           ${segmentedBar(counts)}
-          <div class="compact-level-sub">${counts.baru.toLocaleString("id-ID")} belum dipelajari · sisa ${sisa.toLocaleString("id-ID")}/${counts.total.toLocaleString("id-ID")}</div>
-        </div>
-        <button type="button" class="small-learn-btn" data-action="start-study" data-deck="${level}" aria-label="Belajar level ${level}">Belajar</button>
-      </div>`;
+          <span class="compact-level-sub" style="display:block">${counts.hafal.toLocaleString("id-ID")} hafal dari ${counts.total.toLocaleString("id-ID")} kata</span>
+        </span>
+        <span class="level-percent" style="color:var(--level-${level.toLowerCase()})">${pct}%</span>
+      </button>`;
     }).join("")}
-    </div>
     <div class="panel">
       <p style="margin:0;font-weight:700">Kuis</p>
       <p class="small muted" style="margin:0.4rem 0 0">
