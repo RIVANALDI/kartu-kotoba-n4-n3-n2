@@ -284,3 +284,5 @@ footer.attribution a { color: var(--accent); }
   .flashcard-inner { transition: none; }
   button:active { transform: none; }
 }
+
+@media (max-width: 479px) { header.topbar h1 span { display: none; } }
