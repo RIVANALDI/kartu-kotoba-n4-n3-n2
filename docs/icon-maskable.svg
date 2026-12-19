@@ -1,10 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#223a5e"/>
-  <g transform="translate(122 122) scale(5.6)">
-    <rect x="15" y="5" width="27" height="36" rx="6" transform="rotate(10 28 23)" fill="#dce8cf" stroke="#4d7c0f" stroke-width="2.4"/>
-    <rect x="6" y="6" width="27" height="36" rx="6" transform="rotate(-6 19 24)" fill="#f3f8fd" stroke="#223a5e" stroke-width="2.6"/>
-    <path d="M15.5 15v18M26 15.5 16.8 23.4M18.6 25.2 27 33" fill="none" stroke="#223a5e" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="36.5" cy="38" r="6.4" fill="#b93a22"/>
-    <path d="M33.8 35.4h5.4M36.5 35.4v5.2M34.2 40.6h4.6" fill="none" stroke="#f3f8fd" stroke-width="1.5" stroke-linecap="round"/>
-  </g>
+  <rect width="512" height="512" fill="#111522"/>
+  <g transform="translate(64 64) scale(0.75)"><path d="M170 92h172a64 64 0 0 1 64 64v128a64 64 0 0 1-64 64h-46l-40 56-40-56h-46a64 64 0 0 1-64-64V156a64 64 0 0 1 64-64Z" fill="#223a5e" stroke="#9fc0e3" stroke-width="20" stroke-linejoin="round"/><text x="256" y="300" text-anchor="middle" font-size="190" font-weight="700" fill="#f3f8fd" font-family="'Noto Sans JP','Hiragino Kaku Gothic ProN',sans-serif">言</text><circle cx="256" cy="92" r="33" fill="#d92d20" stroke="#f3f8fd" stroke-width="13"/></g>
 </svg>

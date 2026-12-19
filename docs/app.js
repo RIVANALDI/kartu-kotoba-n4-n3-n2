@@ -1,19 +1,15 @@
 /* Kartu Kotoba versi GitHub Pages (standalone).
    Tampilan dan perilaku sama persis dengan versi Muse karena memakai
    bundle client yang sama (bundle.js + styles.css). Berkas ini hanya
-   mengganti lapisan data: aksi yang di Muse dilayani server, di sini
-   dilayani lokal dari vocab.json + localStorage, lalu disinkronkan ke
-   Supabase bila pengguna masuk dengan email. Progres lama dari versi
-   standalone sebelumnya memakai kunci dan format yang sama, jadi tetap
-   terbaca tanpa migrasi. */
-
-const SUPABASE_URL = "https://dzcdzrxecsnggkexjfwp.supabase.co";
-const SUPABASE_PUBLISHABLE_KEY =
-  "sb_publishable_t9piWAMF3yMiEcyMDPTEjA_sluGsmzt";
+   mengganti lapisan data: aksi yang di Muse dilayani server Space,
+   di sini dilayani lokal dari vocab.json + localStorage, dan login
+   email Supabase dilakukan langsung dari browser pengguna sendiri.
+   Tidak ada progres, akun, email, atau token siapa pun yang tertanam
+   di berkas ini; progres hanya tersinkron lewat akun Supabase saat
+   pengguna masuk sendiri. */
 
 const LOCAL_KEY = "kotoba-snapshot-local";
-const SESSION_KEY = "kotoba-supabase-session";
-const STROKE_KEY = "kotoba-stroke-cache";
+const STROKE_KEY = "kotoba-stroke-cache-v2";
 const LEVELS = ["N4", "N3", "N2"];
 const FREEZE_WEEKLY_LIMIT = 3;
 const FREEZE_MAX_BALANCE = 3;
@@ -31,7 +27,7 @@ function emptySnapshot() {
     progress: [],
     studyDays: [],
     streak: {
-      freezeBalance: 1,
+      freezeBalance: 3,
       freezeAwardsGranted: 0,
       freezesUsed: 0,
       lastFreezeDay: null,
@@ -91,7 +87,7 @@ function normalizeSnapshot(value) {
   const snap = { ...base, ...(value && typeof value === "object" ? value : {}) };
   snap.dailyTarget =
     Number.isInteger(snap.dailyTarget) && snap.dailyTarget >= 1 && snap.dailyTarget <= 200
-      ? snap.dailyTarget
+      ? Math.max(20, snap.dailyTarget)
       : base.dailyTarget;
   snap.progress = (Array.isArray(snap.progress) ? snap.progress : [])
     .map(normalizeProgressEntry)
@@ -155,7 +151,6 @@ function saveLocal() {
 
 function saveAndSync() {
   saveLocal();
-  scheduleSyncPush();
 }
 
 /* ---------- Leitner, streak, Freeze (sama dengan server Muse) ---------- */
@@ -237,76 +232,83 @@ function dayDiff(from, to) {
   );
 }
 
-function frozenInWindow(days, endDay) {
+function weekStartSunday(day) {
+  return shiftDay(day, -new Date(`${day}T00:00:00Z`).getUTCDay());
+}
+
+function frozenCountInWeek(days, day) {
+  const sunday = weekStartSunday(day);
   return days.filter(
-    (entry) =>
-      entry.frozen && dayDiff(entry.day, endDay) >= 0 && dayDiff(entry.day, endDay) < 7,
+    (entry) => entry.frozen && entry.day >= sunday && entry.day <= day,
   ).length;
 }
 
-function canFreeze(days, newDays) {
-  const combined = [
-    ...days,
-    ...newDays.map((day) => ({ day, cards: 0, frozen: true })),
-  ];
-  return newDays.every(
-    (day) => frozenInWindow(combined, day) <= FREEZE_WEEKLY_LIMIT,
+/* Sisa Freeze minggu ini: mulai 3/3, terpakai satu 2/3, lalu 1/3,
+   dan 0/3 bila habis. */
+function freezeRemaining(days, today) {
+  return Math.max(
+    0,
+    FREEZE_WEEKLY_LIMIT - frozenCountInWeek(days, today),
   );
+}
+
+function canFreeze(days, candidateDays) {
+  const frozenDays = new Set(
+    days.filter((entry) => entry.frozen).map((entry) => entry.day),
+  );
+  for (const candidate of [...candidateDays].sort()) {
+    frozenDays.add(candidate);
+    const sunday = weekStartSunday(candidate);
+    const saturday = shiftDay(sunday, 6);
+    let count = 0;
+    for (const day of frozenDays) {
+      if (day >= sunday && day <= saturday && day <= candidate) count += 1;
+    }
+    if (count > FREEZE_WEEKLY_LIMIT) return false;
+  }
+  return true;
+}
+
+/* Seluruh celah hanya dibekukan bila jatah minggu itu cukup
+   menutupnya semua, supaya Freeze tidak terbuang sementara streak
+   tetap putus. Hari ini tidak dibekukan karena belum selesai. */
+function planFreezeDays(days, today) {
+  const sorted = days
+    .filter((entry) => entry.day <= today)
+    .sort((a, b) => a.day.localeCompare(b.day));
+  const last = sorted[sorted.length - 1];
+  if (!last) return [];
+  const gapDays = [];
+  if (last.day < today) {
+    const gapCount = dayDiff(last.day, today) - 1;
+    for (let i = 1; i <= gapCount; i++) gapDays.push(shiftDay(last.day, i));
+  } else if (sorted.length >= 2) {
+    const prev = sorted[sorted.length - 2];
+    if (prev) {
+      const gapCount = dayDiff(prev.day, today) - 1;
+      for (let i = 1; i <= gapCount; i++) gapDays.push(shiftDay(prev.day, i));
+    }
+  }
+  if (gapDays.length === 0) return [];
+  return canFreeze(sorted, gapDays) ? gapDays : [];
 }
 
 function reconcileStreak() {
   const days = snapshot.studyDays;
   const state = snapshot.streak;
-  state.freezeBalance = Math.min(
-    FREEZE_MAX_BALANCE,
-    Math.max(0, state.freezeBalance),
-  );
-  const totalStudied = days.filter((entry) => !entry.frozen).length;
-  const entitled = Math.floor(totalStudied / 7);
-  if (entitled > state.freezeAwardsGranted) {
-    state.freezeBalance = Math.min(
-      FREEZE_MAX_BALANCE,
-      state.freezeBalance + (entitled - state.freezeAwardsGranted),
-    );
-    state.freezeAwardsGranted = entitled;
-  }
-  if (days.length > 0 && state.freezeBalance > 0) {
-    const today = jakartaDay();
-    const sorted = [...days].sort((a, b) => a.day.localeCompare(b.day));
-    const last = sorted[sorted.length - 1];
-    const gapDays = [];
-    if (last) {
-      const lastOffset = dayDiff(last.day, today);
-      if (lastOffset >= 2) {
-        for (let i = 1; i < lastOffset; i++) gapDays.push(shiftDay(last.day, i));
-      } else if (lastOffset === 0 && sorted.length >= 2) {
-        const prev = sorted[sorted.length - 2];
-        const gapCount = dayDiff(prev.day, today) - 1;
-        for (let i = 1; i <= gapCount; i++) gapDays.push(shiftDay(prev.day, i));
+  const today = jakartaDay();
+  const frozenDays = planFreezeDays(days, today);
+  if (frozenDays.length > 0) {
+    for (const day of frozenDays) {
+      if (!days.some((entry) => entry.day === day)) {
+        days.push({ day, cards: 0, frozen: true });
       }
     }
-    const frozenDays = [];
-    for (const day of gapDays) {
-      if (state.freezeBalance - frozenDays.length <= 0) break;
-      const rowsSoFar = [
-        ...days,
-        ...frozenDays.map((frozenDay) => ({ day: frozenDay, cards: 0, frozen: true })),
-      ];
-      if (!canFreeze(rowsSoFar, [day])) break;
-      frozenDays.push(day);
-    }
-    if (frozenDays.length > 0) {
-      for (const day of frozenDays) {
-        if (!days.some((entry) => entry.day === day)) {
-          days.push({ day, cards: 0, frozen: true });
-        }
-      }
-      days.sort((a, b) => a.day.localeCompare(b.day));
-      state.freezeBalance -= frozenDays.length;
-      state.freezesUsed += frozenDays.length;
-      state.lastFreezeDay = frozenDays[frozenDays.length - 1];
-    }
+    days.sort((a, b) => a.day.localeCompare(b.day));
+    state.freezesUsed += frozenDays.length;
+    state.lastFreezeDay = frozenDays[frozenDays.length - 1];
   }
+  state.freezeBalance = freezeRemaining(days, today);
 }
 
 function computeStreak() {
@@ -342,9 +344,8 @@ function computeStreak() {
     todayCards: todayRow?.cards ?? 0,
     dailyTarget: snapshot.dailyTarget,
     freezeBalance: snapshot.streak.freezeBalance,
-    freezeUsedThisWeek: snapshot.studyDays.filter(
-      (entry) => entry.frozen && entry.day >= sunday && entry.day <= today,
-    ).length,
+    freezeUsedThisWeek: frozenCountInWeek(snapshot.studyDays, today),
+    freezeRemaining: freezeRemaining(snapshot.studyDays, today),
     week: Array.from({ length: 7 }, (_, i) => {
       const day = shiftDay(sunday, i);
       const row = day <= today ? byDay.get(day) : undefined;
@@ -363,9 +364,9 @@ function recordStudyDay(cards = 0) {
   if (existing?.frozen) {
     existing.frozen = false;
     existing.cards += cards;
-    snapshot.streak.freezeBalance = Math.min(
-      FREEZE_MAX_BALANCE,
-      snapshot.streak.freezeBalance + 1,
+    snapshot.streak.freezeBalance = freezeRemaining(
+      snapshot.studyDays,
+      today,
     );
     snapshot.streak.freezesUsed = Math.max(0, snapshot.streak.freezesUsed - 1);
     if (snapshot.streak.lastFreezeDay === today) {
@@ -453,6 +454,114 @@ function isHardCard(card) {
   return card.seen && (card.box < 5 || card.lastResult === "salah");
 }
 
+/* Katakana gampang kalah prioritas dari kata asli Jepang
+   berkanji/hiragana di antrean belajar dan chat, tanpa dihapus dari
+   daftar kata. Katakana panjang atau tidak transparan tetap normal. */
+const HARD_KATAKANA_WORDS = new Set([
+  "アルバイト",
+  "コンセント",
+  "マンション",
+  "ワンピース",
+  "ファスナー",
+  "フライパン",
+  "ネックレス",
+  "シャッター",
+  "コンクール",
+  "ランニング",
+  "ワープロ",
+  "ガソリン",
+  "ハンドル",
+  "マフラー",
+  "スマート",
+  "サークル",
+  "スタンド",
+  "ホーム",
+  "ダイヤ",
+  "パート",
+  "ソフト",
+  "レジ",
+  "ビル",
+  "バン",
+  "パス",
+  "ミス",
+  "コック",
+  "パンツ",
+  "バック",
+  "カラー",
+  "ミシン",
+  "ペンチ",
+  "バケツ",
+  "インキ",
+  "タイア",
+  "サービス",
+  "マスター",
+  "ライター",
+  "オーバー",
+  "グランド",
+]);
+/* N4 terlalu dasar kalah prioritas di antrean soal, tanpa dihapus
+   dari daftar atau progres. */
+const EASY_N4_WORDS = new Set([
+  "あ", "うん", "あいさつする", "合う", "空く", "浅い", "味", "遊び",
+  "集まる", "集める", "謝る", "生きる", "急ぐ", "一度", "いっぱい", "糸",
+  "植える", "打つ", "写す", "移る", "裏", "運転", "運動", "枝",
+  "選ぶ", "おかしい", "遅れる", "踊る", "驚く", "お祭り", "お土産", "おもちゃ",
+  "表", "親", "折る", "折れる", "終わり", "帰り", "変える", "鏡",
+  "堅い", "形", "勝つ", "必ず", "壁", "髪", "彼ら", "変わる",
+  "客", "きっと", "気分", "決まる", "決める", "着物", "近所", "空気",
+  "雲", "比べる", "毛", "計画", "警察", "景色", "決して", "研究",
+  "高校生", "工場", "校長", "交通", "国際", "故障", "ごちそう", "このあいだ",
+  "このごろ", "込む", "米", "これから", "壊す", "壊れる", "今度", "最後",
+  "最初", "坂", "探す", "さっき", "寂しい", "騒ぐ", "触る", "字",
+  "試合", "仕方", "事故", "時代", "島", "事務所", "社会", "社長",
+  "じゃま", "住所", "出席", "出発", "趣味", "準備", "紹介", "小学校",
+  "小説", "招待", "将来", "食事", "調べる", "新聞社", "水泳", "数学",
+  "進む", "すっかり", "捨てる", "砂", "すばらしい", "滑る", "隅", "済む",
+  "すると", "生活", "席", "説明", "ぜひ", "世話", "線", "戦争",
+  "先輩", "相談", "育てる", "卒業", "それで", "それに", "そろそろ", "大学生",
+  "大体", "たいてい", "台風", "倒れる", "確か", "足す", "建てる", "例えば",
+  "棚", "楽しみ", "楽しむ", "たまに", "足りる", "男性", "血", "ちっとも",
+  "注意", "中学校", "注射", "駐車場", "地理", "捕まえる", "都合", "伝える",
+  "続く", "続ける", "包む", "妻", "つもり", "釣る", "連れる", "できるだけ",
+  "手伝う", "手袋", "寺", "点", "店員", "天気予報", "電灯", "動物園",
+  "通る", "特に", "途中", "届ける", "泊まる", "止める", "泥棒", "どんどん",
+  "治る", "直る", "中々", "亡くなる", "無くなる", "投げる", "鳴る", "なるべく",
+  "慣れる", "におい", "逃げる", "日記", "入院", "入学", "似る", "人形",
+  "盗む", "塗る", "ぬれる", "ねだん", "熱", "寝坊", "眠る", "残る",
+  "のど", "乗り換える", "乗り物", "葉", "歯医者", "運ぶ", "始める", "場所",
+  "はず", "恥ずかしい", "発音", "花見", "林", "払う", "番組", "反対",
+  "冷える", "光る", "引き出し", "ひげ", "久しぶり", "美術館", "非常に", "びっくりする",
+  "引っ越す", "ひどい", "昼間", "昼休み", "拾う", "増える", "深い", "復習",
+  "普通", "太る", "布団", "踏む", "文化", "文学", "文法", "別",
+  "変", "返事", "星", "ほど", "ほとんど", "ほめる", "翻訳", "負ける",
+  "まず", "間違える", "間に合う", "周り", "回る", "漫画", "見える", "湖",
+  "見つかる", "見つける", "港", "向かう", "迎える", "昔", "無理", "珍しい",
+  "もし", "もっとも", "戻る", "森", "焼く", "約束", "役に立つ", "焼ける",
+  "痩せる", "やっと", "やはり", "止む", "柔らかい", "湯", "指", "指輪",
+  "揺れる", "用意", "用事", "汚れる", "予習", "予定", "予約", "寄る",
+  "喜ぶ", "よろしい", "利用", "両方", "旅館", "留守", "冷房", "歴史",
+  "連絡", "沸かす", "別れる", "沸く", "忘れ物", "割れる", "夫", "アジア",
+  "アフリカ", "アメリカ", "アルコール", "エスカレーター", "オートバイ", "カーテン", "ガス", "ガラス",
+  "サラダ", "ジャム", "スーツ", "ステーキ", "ステレオ", "タイプ", "テニス", "ピアノ",
+  "ファックス", "プレゼント", "レポート", "コンサート", "コンピュータ", "サンダル", "サンドイッチ", "スクリーン",
+  "テキスト", "チェックする", "ハンドバッグ", "アクセサリー", "アナウンサー",
+]);
+function isEasyN4Card(card) {
+  return card.level === "N4" && EASY_N4_WORDS.has(card.word);
+}
+
+function queuePenalty(card) {
+  return Number(isEasyKatakanaWord(card.word) || isEasyN4Card(card));
+}
+
+function isEasyKatakanaWord(word) {
+  return (
+    /[ァ-ヶー]/.test(word) &&
+    [...word].length < 6 &&
+    !HARD_KATAKANA_WORDS.has(word)
+  );
+}
+
 function deckCards(deck) {
   const progress = progressByWord();
   const words = allWords();
@@ -522,13 +631,322 @@ function levelCounts() {
   return { levels, totalWords: words.length, customCount };
 }
 
+/* Soal lewat chat di versi web lokal: bentuknya sama dengan Space,
+   hanya dua opsi hafal dan belum. */
+function chatSyncStatus() {
+  const session = loadWebSession();
+  return {
+    connected: Boolean(session),
+    synced: false,
+    email: session?.user?.email ?? null,
+    message: session
+      ? "Akun tersambung di browser ini."
+      : "Belum masuk. Progres di browser ini akan digabung ke email yang kamu pakai masuk, tidak akan hilang.",
+    progressCount: snapshot.progress.length,
+    localProgressCount: snapshot.progress.length,
+  };
+}
+
+function pickChatCard(deck, excludeWordId) {
+  const progress = progressByWord();
+  let pool = deckCards(deck).filter((card) => card.meanings.length > 0);
+  if (deck === "ulang") pool = pool.filter(isHardCard);
+  if (excludeWordId && pool.length > 1) {
+    pool = pool.filter((card) => card.id !== excludeWordId);
+  }
+  if (pool.length === 0) return null;
+  const now = Date.now();
+  const ordered = shuffle(pool)
+    .sort(
+      (a, b) =>
+        queuePenalty(a) - queuePenalty(b),
+    )
+    .sort((a, b) =>
+      compareQueue(progress.get(a.id), progress.get(b.id), now),
+    );
+  const card = ordered[0];
+  const entry = progress.get(card.id);
+  const group = queueGroup(entry, now);
+  const streak = computeStreak();
+  return {
+    wordId: card.id,
+    word: card.word,
+    level: card.level,
+    isCustom: card.isCustom,
+    expectedReviews: card.reviews,
+    reason:
+      group === 0
+        ? "baru"
+        : group === 1
+          ? "perlu-diulang"
+          : group === 2
+            ? "jatuh-tempo"
+            : "belum-jatuh-tempo",
+    options: ["hafal", "belum"],
+    poolSize: pool.length,
+    dueCount: pool.filter(
+      (entryCard) =>
+        entryCard.seen &&
+        (entryCard.lastResult === "salah" ||
+          !entryCard.dueAt ||
+          Date.parse(entryCard.dueAt) <= now),
+    ).length,
+    todayCards: streak.todayCards,
+    dailyTarget: streak.dailyTarget,
+    remainingTarget: Math.max(0, streak.dailyTarget - streak.todayCards),
+    streak: streak.current,
+    freezeRemaining: streak.freezeRemaining,
+  };
+}
+
+/* ---------- Akun email Supabase langsung dari browser ----------
+   Di Space Muse login lewat server karena iframe memblokir fetch ke
+   domain luar. Di GitHub Pages browser bisa langsung ke Supabase,
+   jadi aksi akun yang sama dilayani di sini. Sesi hanya disimpan di
+   localStorage browser pengguna sendiri. Kunci di bawah adalah
+   publishable key yang memang aman untuk client dan dibatasi Row
+   Level Security; bukan akun, token, atau kata sandi siapa pun. */
+
+const SUPABASE_URL = "https://dzcdzrxecsnggkexjfwp.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY =
+  "sb_publishable_t9piWAMF3yMiEcyMDPTEjA_sluGsmzt";
+const WEB_SESSION_KEY = "kotoba-web-session-v1";
+const OLD_WEB_SESSION_KEY = "kotoba-supabase-session";
+
+/* Sesi dari versi web lama dipindah ke kunci baru sebelum bundle
+   jalan, supaya yang sudah masuk tidak ter-logout oleh pembaruan. */
+try {
+  const oldSession = window.localStorage.getItem(OLD_WEB_SESSION_KEY);
+  if (oldSession && !window.localStorage.getItem(WEB_SESSION_KEY)) {
+    window.localStorage.setItem(WEB_SESSION_KEY, oldSession);
+  }
+} catch {
+  // Tanpa localStorage aplikasi tetap jalan tanpa akun.
+}
+
+function loadWebSession() {
+  try {
+    const raw = window.localStorage.getItem(WEB_SESSION_KEY);
+    if (!raw) return null;
+    const session = JSON.parse(raw);
+    if (!session?.access_token || !session?.refresh_token || !session?.user?.id) {
+      return null;
+    }
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+function saveWebSession(session) {
+  try {
+    window.localStorage.setItem(WEB_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Sesi sesi ini tetap dipakai dari memori pemanggil.
+  }
+}
+
+function clearWebSession() {
+  try {
+    window.localStorage.removeItem(WEB_SESSION_KEY);
+    window.localStorage.removeItem(OLD_WEB_SESSION_KEY);
+  } catch {
+    // Tidak ada sesi yang perlu dibersihkan.
+  }
+}
+
+function friendlySupabaseError(message, context = "") {
+  const text = String(message ?? "").toLowerCase();
+  if (text.includes("invalid login credentials")) {
+    return "Email atau kata sandinya belum cocok. Coba periksa lagi ya.";
+  }
+  if (text.includes("email not confirmed")) {
+    return "Akun lama ini belum aktif. Gunakan Lupa kata sandi untuk membuat kata sandi baru, setelah itu kamu bisa langsung masuk.";
+  }
+  if (text.includes("already registered") || text.includes("already exists")) {
+    return "Email ini sudah terdaftar. Langsung masuk saja ya.";
+  }
+  if (text.includes("password should be") || text.includes("weak password")) {
+    return "Kata sandinya minimal 6 karakter ya.";
+  }
+  if (
+    context === "lupa" &&
+    (text.includes("rate limit") || text.includes("too many"))
+  ) {
+    return "Terlalu sering mencoba. Batas pengiriman email sedang tercapai, tunggu sebentar lalu minta tautan lagi ya.";
+  }
+  if (text.includes("invalid email") || text.includes("unable to validate email")) {
+    return "Alamat emailnya sepertinya belum benar.";
+  }
+  return "Ada kendala jaringan atau server. Progresmu tetap aman di browser ini, coba lagi sebentar ya.";
+}
+
+class SupabaseWebError extends Error {
+  constructor(message, authMessage, status) {
+    super(message);
+    this.authMessage = authMessage;
+    this.status = status;
+  }
+}
+
+async function supabaseWebRequest(path, options = {}, context = "") {
+  let response;
+  try {
+    response = await nativeFetch(`${SUPABASE_URL}${path}`, {
+      ...options,
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        "content-type": "application/json",
+        ...(options.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new SupabaseWebError(
+      friendlySupabaseError("", context),
+      "network error",
+      0,
+    );
+  }
+  const text = await response.text();
+  let body = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    const record = body && typeof body === "object" ? body : {};
+    const message =
+      record.msg ?? record.message ?? record.error_description ?? record.error ?? text;
+    throw new SupabaseWebError(
+      friendlySupabaseError(message, context),
+      String(message ?? ""),
+      response.status,
+    );
+  }
+  return body;
+}
+
+function validWebSession(body) {
+  return Boolean(
+    body?.access_token && body?.refresh_token && body?.user?.id,
+  );
+}
+
+async function webPasswordSignIn(email, password) {
+  const body = await supabaseWebRequest(
+    "/auth/v1/token?grant_type=password",
+    { method: "POST", body: JSON.stringify({ email, password }) },
+    "masuk",
+  );
+  if (!validWebSession(body)) {
+    throw new Error(
+      "Sesi loginnya belum lengkap. Progresmu tetap aman di browser ini, coba masuk lagi ya.",
+    );
+  }
+  return body;
+}
+
+async function webSignUp(email, password) {
+  const body = await supabaseWebRequest(
+    "/auth/v1/signup",
+    { method: "POST", body: JSON.stringify({ email, password }) },
+    "daftar",
+  );
+  if (validWebSession(body)) return body;
+  /* Konfirmasi email mati, jadi daftar langsung memberi sesi. Bila
+     server tidak mengembalikannya, masuk dengan kredensial baru. */
+  return webPasswordSignIn(email, password);
+}
+
+async function refreshWebSession() {
+  const stored = loadWebSession();
+  if (!stored) return null;
+  const body = await supabaseWebRequest(
+    "/auth/v1/token?grant_type=refresh_token",
+    {
+      method: "POST",
+      body: JSON.stringify({ refresh_token: stored.refresh_token }),
+    },
+  );
+  if (!validWebSession(body)) throw new Error("Sesi akun tidak ditemukan.");
+  saveWebSession(body);
+  return body;
+}
+
+/* Tarik snapshot akun, gabung dengan progres browser ini, terapkan,
+   lalu dorong hasil gabungan kembali. Tidak ada jalur yang menimpa
+   progres lokal dengan snapshot akun atau sebaliknya. */
+async function syncWebAccount(freshSession) {
+  const localBefore = snapshot.progress.length;
+  const stored = loadWebSession();
+  if (!stored && !freshSession) {
+    return {
+      connected: false,
+      synced: false,
+      email: null,
+      message:
+        "Belum masuk. Progres di browser ini akan digabung ke email yang kamu pakai masuk, tidak akan hilang.",
+      progressCount: localBefore,
+      localProgressCount: localBefore,
+    };
+  }
+  try {
+    const session = freshSession ?? (await refreshWebSession());
+    if (!session) throw new Error("Sesi akun tidak ditemukan.");
+    const rows = await supabaseWebRequest(
+      `/rest/v1/kotoba_progress?select=snapshot,updated_at&user_id=eq.${encodeURIComponent(session.user.id)}`,
+      { headers: { authorization: `Bearer ${session.access_token}` } },
+    );
+    const remote = Array.isArray(rows) ? rows[0]?.snapshot : null;
+    snapshot = remote ? mergeSnapshots(snapshot, remote) : normalizeSnapshot(snapshot);
+    reconcileStreak();
+    saveLocal();
+    await supabaseWebRequest("/rest/v1/kotoba_progress?on_conflict=user_id", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${session.access_token}`,
+        prefer: "resolution=merge-duplicates,return=minimal",
+      },
+      body: JSON.stringify({
+        user_id: session.user.id,
+        snapshot: normalizeSnapshot(snapshot),
+        updated_at: new Date().toISOString(),
+      }),
+    });
+    return {
+      connected: true,
+      synced: true,
+      email: session.user.email ?? stored?.user?.email ?? null,
+      message: "Progres web, Space, dan chat sudah tersinkron ke akun yang sama.",
+      progressCount: snapshot.progress.length,
+      localProgressCount: localBefore,
+    };
+  } catch {
+    return {
+      connected: true,
+      synced: false,
+      email: freshSession?.user?.email ?? stored?.user?.email ?? null,
+      message:
+        "Sinkronisasi akun tertunda. Progres tetap tercatat di browser ini dan akan digabung saat sinkronisasi berikutnya berhasil.",
+      progressCount: localBefore,
+      localProgressCount: localBefore,
+    };
+  }
+}
+
+async function connectWebSession(session) {
+  saveWebSession(session);
+  return syncWebAccount(session);
+}
+
 /* ---------- Aksi lokal, bentuk respons sama dengan server Muse ---------- */
 
 const actions = {
   async setDailyTarget(args) {
     const dailyTarget = Math.trunc(Number(args.dailyTarget));
-    if (!Number.isInteger(dailyTarget) || dailyTarget < 1) {
-      throw new Error("Target hariannya minimal 1 kartu ya.");
+    if (!Number.isInteger(dailyTarget) || dailyTarget < 20) {
+      throw new Error("Target hariannya minimal 20 kartu ya.");
     }
     if (dailyTarget > 200) {
       throw new Error("Target hariannya maksimal 200 kartu ya.");
@@ -656,6 +1074,10 @@ const actions = {
     const now = Date.now();
     const progress = progressByWord();
     const ordered = shuffle(pool)
+      .sort(
+        (a, b) =>
+          queuePenalty(a) - queuePenalty(b),
+      )
       .sort(
         (a, b) =>
           Number(b.meanings.length > 0) - Number(a.meanings.length > 0),
@@ -789,7 +1211,7 @@ const actions = {
     let result = { found: false, strokes: [], numbers: [] };
     try {
       const response = await nativeFetch(
-        `https://cdn.jsdelivr.net/gh/KanjiVG/kanjivg@master/kanji/${code}.svg`,
+        `https://cdn.jsdelivr.net/gh/KanjiVG/kanjivg@9b39713b8901dbd8ac7fc69d27935168e3e44553/kanji/${code}.svg`,
       );
       if (response.ok) {
         const svg = await response.text();
@@ -864,6 +1286,198 @@ const actions = {
     });
     return { questions };
   },
+  async registerAccountSync() {
+    const session = loadWebSession();
+    return {
+      connected: Boolean(session),
+      email: session?.user?.email ?? null,
+    };
+  },
+
+  async clearAccountSync(args) {
+    if (args.revoke !== false) {
+      try {
+        const session = await refreshWebSession();
+        if (session) {
+          await supabaseWebRequest("/auth/v1/logout", {
+            method: "POST",
+            headers: { authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({}),
+          });
+        }
+      } catch {
+        // Sesi lokal tetap dibersihkan di bawah.
+      }
+    }
+    clearWebSession();
+    return { ok: true, connected: false };
+  },
+
+  async syncAccountProgress() {
+    return syncWebAccount();
+  },
+
+  async accountStatus() {
+    const session = loadWebSession();
+    return {
+      connected: Boolean(session),
+      synced: false,
+      email: session?.user?.email ?? null,
+      message: session
+        ? "Akun tersambung."
+        : "Belum masuk. Progres di browser ini akan digabung ke email yang kamu pakai masuk, tidak akan hilang.",
+      progressCount: snapshot.progress.length,
+      localProgressCount: snapshot.progress.length,
+    };
+  },
+
+  async accountSignIn(args) {
+    const email = String(args.email ?? "").trim().toLowerCase();
+    let session;
+    try {
+      session = await webPasswordSignIn(email, args.password);
+    } catch (err) {
+      /* Akun lama yang belum aktif diaktifkan langsung dengan daftar
+         ulang kredensial yang sama, tanpa email konfirmasi. */
+      if (
+        err instanceof SupabaseWebError &&
+        err.authMessage.toLowerCase().includes("email not confirmed")
+      ) {
+        try {
+          session = await webSignUp(email, args.password);
+        } catch {
+          throw new Error(
+            "Akun lama ini belum aktif. Gunakan Lupa kata sandi untuk membuat kata sandi baru, setelah itu kamu bisa langsung masuk.",
+          );
+        }
+      } else {
+        throw err;
+      }
+    }
+    return connectWebSession(session);
+  },
+
+  async accountSignUp(args) {
+    const email = String(args.email ?? "").trim().toLowerCase();
+    const session = await webSignUp(email, args.password);
+    return connectWebSession(session);
+  },
+
+  async accountRequestPasswordReset(args) {
+    const email = String(args.email ?? "").trim().toLowerCase();
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    await supabaseWebRequest(
+      `/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`,
+      { method: "POST", body: JSON.stringify({ email }) },
+      "lupa",
+    );
+    return {
+      ok: true,
+      message:
+        "Kalau emailnya terdaftar, tautan kata sandi baru sudah dikirim. Buka tautannya, buat kata sandi baru, lalu masuk lagi di sini dengan kata sandi itu ya.",
+    };
+  },
+
+  async accountCompleteRecovery(args) {
+    if (args.password) {
+      await supabaseWebRequest("/auth/v1/user", {
+        method: "PUT",
+        headers: { authorization: `Bearer ${args.accessToken}` },
+        body: JSON.stringify({ password: args.password }),
+      });
+    }
+    const user = await supabaseWebRequest("/auth/v1/user", {
+      headers: { authorization: `Bearer ${args.accessToken}` },
+    });
+    if (!user?.id || !args.refreshToken) {
+      throw new Error("Tautan emailnya sudah kedaluwarsa. Minta tautan baru ya.");
+    }
+    return connectWebSession({
+      access_token: args.accessToken,
+      refresh_token: args.refreshToken,
+      user,
+    });
+  },
+
+  async getChatCard(args) {
+    await loadVocab();
+    return {
+      card: pickChatCard(args.deck ?? "campur", args.excludeWordId),
+      sync: chatSyncStatus(),
+    };
+  },
+
+  async gradeChatCard(args) {
+    await loadVocab();
+    if (args.grade !== "hafal" && args.grade !== "belum") {
+      throw new Error("Pilihan chat hanya hafal atau belum.");
+    }
+    const word = allWords().find((entry) => entry.id === args.wordId);
+    if (!word) throw new Error("Kartu soal ini sudah tidak ada di daftar belajar.");
+    const index = snapshot.progress.findIndex(
+      (entry) => entry.wordId === args.wordId,
+    );
+    const prev = index >= 0 ? snapshot.progress[index] : null;
+    let entry = prev;
+    let alreadyRecorded = false;
+    if ((prev?.reviews ?? 0) !== args.expectedReviews) {
+      alreadyRecorded = true;
+    } else {
+      entry = { wordId: args.wordId, ...gradeEntry(prev, args.grade) };
+      if (index >= 0) snapshot.progress[index] = entry;
+      else snapshot.progress.push(entry);
+      recordStudyDay(1);
+      saveAndSync();
+    }
+    const card = toCard(word, progressByWord());
+    return {
+      ok: true,
+      alreadyRecorded,
+      grade: args.grade,
+      answer: {
+        wordId: card.id,
+        word: card.word,
+        reading: card.reading,
+        romaji: card.romaji,
+        meanings: card.meanings,
+        level: card.level,
+        exampleJa: card.exampleJa,
+        exampleId: card.exampleId,
+        box: card.box,
+        status: card.status,
+        dueAt: card.dueAt,
+      },
+      nextCard:
+        args.includeNext === false
+          ? null
+          : pickChatCard(args.deck ?? "campur", args.wordId),
+      sync: chatSyncStatus(),
+    };
+  },
+
+  async exportProgressSnapshot() {
+    reconcileStreak();
+    saveLocal();
+    const activityTimes = [
+      ...snapshot.progress.map((entry) => Date.parse(entry.updatedAt)),
+      ...snapshot.quiz.map((entry) => Date.parse(entry.createdAt)),
+    ].filter((value) => Number.isFinite(value) && value > 0);
+    return {
+      snapshot: normalizeSnapshot({
+        ...snapshot,
+        updatedAt: activityTimes.length
+          ? new Date(Math.max(...activityTimes)).toISOString()
+          : new Date(0).toISOString(),
+      }),
+    };
+  },
+
+  async importProgressSnapshot(args) {
+    snapshot = mergeSnapshots(snapshot, args.snapshot ?? {});
+    reconcileStreak();
+    saveLocal();
+    return { ok: true, snapshot: normalizeSnapshot(snapshot) };
+  },
 };
 
 /* Panggilan aksi dari bundle diarahkan ke implementasi lokal di atas. */
@@ -909,272 +1523,12 @@ window.fetch = async (input, init) => {
   return nativeFetch(input, init);
 };
 
-/* ---------- Supabase Auth email dan sinkronisasi progres ----------
-   Tanpa SDK tambahan: memakai REST Auth dan PostgREST langsung.
-   Snapshot progres disimpan satu baris per pengguna di tabel
-   kotoba_progress (user_id, snapshot, updated_at) dengan RLS
-   auth.uid() = user_id. Kunci publishable aman ditaruh di client. */
-
-const supabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
-let session = loadSession();
-let syncState = supabaseConfigured
-  ? session
-    ? "tersambung"
-    : "belum masuk"
-  : "belum dikonfigurasi";
-let syncTimer = null;
-let accountNotice = "";
-let accountError = "";
-let accountMode = "masuk"; // masuk | daftar | lupa | sandi-baru
-let accountOpen = false;
-let pendingRecovery = false;
-
-function loadSession() {
-  try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed?.access_token || !parsed?.user?.id) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function saveSession(next) {
-  session = next;
-  try {
-    if (next) window.localStorage.setItem(SESSION_KEY, JSON.stringify(next));
-    else window.localStorage.removeItem(SESSION_KEY);
-  } catch {
-    // Abaikan bila penyimpanan tidak tersedia.
-  }
-  renderAuthChrome();
-  renderAccountView();
-}
-
-function authHeaders(extra = {}) {
-  return {
-    apikey: SUPABASE_PUBLISHABLE_KEY,
-    "content-type": "application/json",
-    ...extra,
-  };
-}
-
-function friendlyAuthError(message, context = "") {
-  const text = String(message ?? "").toLowerCase();
-  if (text.includes("invalid login credentials")) {
-    return "Email atau kata sandinya belum cocok. Coba periksa lagi ya.";
-  }
-  if (text.includes("email not confirmed")) {
-    return "Akun lama ini belum aktif. Gunakan Lupa kata sandi untuk membuat kata sandi baru, setelah itu kamu bisa langsung masuk.";
-  }
-  if (text.includes("already registered") || text.includes("already exists")) {
-    return "Email ini sudah terdaftar. Langsung masuk saja ya.";
-  }
-  if (text.includes("password should be") || text.includes("weak password")) {
-    return "Kata sandinya minimal 6 karakter ya.";
-  }
-  /* Pesan batas email hanya untuk lupa kata sandi, satu-satunya alur
-     yang masih mengirim email. Daftar dan masuk tidak mengirim email,
-     jadi tidak boleh mentok di pesan ini. */
-  if (
-    context === "lupa" &&
-    (text.includes("rate limit") || text.includes("too many"))
-  ) {
-    return "Terlalu sering mencoba. Batas pengiriman email sedang tercapai, tunggu sebentar lalu minta tautan lagi ya.";
-  }
-  if (text.includes("invalid email") || text.includes("unable to validate email")) {
-    return "Alamat emailnya sepertinya belum benar.";
-  }
-  return "Ada kendala jaringan atau server. Coba lagi sebentar ya.";
-}
-
-async function supabaseRequest(path, options = {}, context = "") {
-  const response = await nativeFetch(`${SUPABASE_URL}${path}`, options);
-  const text = await response.text();
-  let body = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = null;
-  }
-  if (!response.ok) {
-    const message =
-      body?.msg ?? body?.message ?? body?.error_description ?? body?.error ?? text;
-    const error = new Error(friendlyAuthError(message, context));
-    error.authMessage = String(message ?? "");
-    throw error;
-  }
-  return body;
-}
-
-function redirectTarget() {
-  return `${window.location.origin}${window.location.pathname}`;
-}
-
-/* Konfirmasi email dimatikan di Supabase: daftar langsung mengembalikan
-   sesi aktif dan tidak mengirim email apa pun, jadi pendaftaran tidak
-   bisa kena batas email. */
-async function signUp(email, password) {
-  const body = await supabaseRequest(
-    "/auth/v1/signup",
-    {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ email, password }),
-    },
-    "daftar",
-  );
-  if (body?.access_token && body?.user) {
-    saveSession(body);
-    await pullMergePush();
-    return "masuk";
-  }
-  /* Jaga-jaga bila server tidak mengembalikan sesi: langsung masuk
-     dengan kredensial yang baru dibuat. */
-  return rawSignIn(email, password);
-}
-
-async function rawSignIn(email, password) {
-  const body = await supabaseRequest(
-    "/auth/v1/token?grant_type=password",
-    {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ email, password }),
-    },
-    "masuk",
-  );
-  saveSession(body);
-  await pullMergePush();
-  return "masuk";
-}
-
-async function signIn(email, password) {
-  try {
-    return await rawSignIn(email, password);
-  } catch (error) {
-    /* Akun lama yang dibuat saat konfirmasi email masih menyala bisa
-       belum aktif. Daftar ulang dengan email dan kata sandi yang sama
-       mengaktifkannya langsung tanpa email; bila server menolak,
-       arahkan ke lupa kata sandi. */
-    if (
-      String(error?.authMessage ?? "")
-        .toLowerCase()
-        .includes("email not confirmed")
-    ) {
-      try {
-        return await signUp(email, password);
-      } catch {
-        throw new Error(
-          "Akun lama ini belum aktif. Gunakan Lupa kata sandi untuk membuat kata sandi baru, setelah itu kamu bisa langsung masuk.",
-        );
-      }
-    }
-    throw error;
-  }
-}
-
-async function requestPasswordReset(email) {
-  await supabaseRequest(
-    `/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTarget())}`,
-    {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ email }),
-    },
-    "lupa",
-  );
-}
-
-async function updatePassword(password) {
-  await ensureFreshSession();
-  await supabaseRequest("/auth/v1/user", {
-    method: "PUT",
-    headers: authHeaders({
-      authorization: `Bearer ${session.access_token}`,
-    }),
-    body: JSON.stringify({ password }),
-  });
-}
-
-async function signOut() {
-  const token = session?.access_token;
-  saveSession(null);
-  syncState = "belum masuk";
-  if (token) {
-    try {
-      await nativeFetch(`${SUPABASE_URL}/auth/v1/logout`, {
-        method: "POST",
-        headers: authHeaders({ authorization: `Bearer ${token}` }),
-      });
-    } catch {
-      // Sesi lokal sudah dibersihkan, itu yang penting.
-    }
-  }
-}
-
-async function ensureFreshSession() {
-  if (!session) throw new Error("Belum masuk.");
-  const expiresAt = (session.expires_at ?? 0) * 1000;
-  if (expiresAt && expiresAt - Date.now() > 60000) return session;
-  if (!session.refresh_token) return session;
-  const body = await supabaseRequest("/auth/v1/token?grant_type=refresh_token", {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify({ refresh_token: session.refresh_token }),
-  });
-  saveSession(body);
-  return session;
-}
-
-/* Tautan lupa kata sandi (dan tautan konfirmasi lama) kembali ke
-   halaman ini dengan token di fragment URL. Ambil sesinya, lalu
-   bersihkan URL. */
-function consumeAuthCallback() {
-  if (!window.location.hash.includes("access_token=")) return;
-  const params = new URLSearchParams(window.location.hash.slice(1));
-  const accessToken = params.get("access_token");
-  const refreshToken = params.get("refresh_token");
-  const type = params.get("type");
-  window.history.replaceState(
-    null,
-    "",
-    `${window.location.pathname}${window.location.search}`,
-  );
-  if (!accessToken) return;
-  pendingRecovery = type === "recovery";
-  accountNotice =
-    type === "recovery"
-      ? "Buat kata sandi baru untuk akun kamu ya."
-      : "Kamu sudah masuk.";
-  void (async () => {
-    try {
-      const user = await supabaseRequest("/auth/v1/user", {
-        headers: authHeaders({ authorization: `Bearer ${accessToken}` }),
-      });
-      saveSession({
-        access_token: accessToken,
-        refresh_token: refreshToken,
-        expires_at:
-          Math.floor(Date.now() / 1000) +
-          Number(params.get("expires_in") ?? 3600),
-        user,
-      });
-      if (pendingRecovery) {
-        accountMode = "sandi-baru";
-        openAccountView();
-      } else {
-        await pullMergePush();
-        window.location.reload();
-      }
-    } catch {
-      accountError = "Tautan emailnya sudah kedaluwarsa. Minta tautan baru ya.";
-      openAccountView();
-    }
-  })();
-}
+/* ---------- Gabungan snapshot progres ----------
+   Login email dan sinkronisasi Supabase ada di bundle client yang
+   sama dengan Space Muse. Di sini cukup gabungan snapshot lokal dan
+   akun: per kata ambil penilaian terbaru, hari belajar digabung,
+   kata sendiri dan hasil kuis digabung tanpa duplikat. Sisa Freeze
+   dihitung ulang dari hari Freeze hasil gabungan. */
 
 /* Gabung progres lokal dan server tanpa membuang salah satunya:
    per kata ambil entri yang paling baru dinilai, hari belajar digabung,
@@ -1226,10 +1580,18 @@ function mergeSnapshots(local, remote) {
   );
   const localNewer =
     (Date.parse(a.updatedAt) || 0) >= (Date.parse(b.updatedAt) || 0);
+  const dailyTarget =
+    a.dailyTarget === 20 && b.dailyTarget !== 20
+      ? b.dailyTarget
+      : b.dailyTarget === 20 && a.dailyTarget !== 20
+        ? a.dailyTarget
+        : localNewer
+          ? a.dailyTarget
+          : b.dailyTarget;
   return normalizeSnapshot({
     version: 1,
     updatedAt: new Date().toISOString(),
-    dailyTarget: localNewer ? a.dailyTarget : b.dailyTarget,
+    dailyTarget,
     progress: [...progress.values()],
     studyDays: [...studyDays.values()],
     streak: {
@@ -1250,387 +1612,19 @@ function mergeSnapshots(local, remote) {
   });
 }
 
-async function fetchRemoteSnapshot() {
-  await ensureFreshSession();
-  const rows = await supabaseRequest(
-    `/rest/v1/kotoba_progress?select=snapshot,updated_at&user_id=eq.${encodeURIComponent(session.user.id)}`,
-    {
-      headers: authHeaders({
-        authorization: `Bearer ${session.access_token}`,
-      }),
-    },
-  );
-  return Array.isArray(rows) && rows[0]?.snapshot ? rows[0].snapshot : null;
-}
-
-async function pushSnapshot() {
-  if (!supabaseConfigured || !session) return;
-  await ensureFreshSession();
-  syncState = "menyinkronkan";
-  renderAccountView();
-  await supabaseRequest("/rest/v1/kotoba_progress?on_conflict=user_id", {
-    method: "POST",
-    headers: authHeaders({
-      authorization: `Bearer ${session.access_token}`,
-      prefer: "resolution=merge-duplicates,return=minimal",
-    }),
-    body: JSON.stringify({
-      user_id: session.user.id,
-      snapshot,
-      updated_at: new Date().toISOString(),
-    }),
-  });
-  syncState = "tersinkron";
-  renderAccountView();
-}
-
-async function pullMergePush() {
-  if (!supabaseConfigured || !session) return false;
-  try {
-    syncState = "menyinkronkan";
-    const remote = await fetchRemoteSnapshot();
-    if (remote) {
-      snapshot = mergeSnapshots(snapshot, remote);
-      reconcileStreak();
-      saveLocal();
-    }
-    await pushSnapshot();
-    return Boolean(remote);
-  } catch {
-    syncState = "sinkron tertunda, progres lokal tetap aman";
-    renderAccountView();
-    return false;
-  }
-}
-
-function scheduleSyncPush() {
-  if (!supabaseConfigured || !session) return;
-  window.clearTimeout(syncTimer);
-  syncTimer = window.setTimeout(() => {
-    void pushSnapshot().catch(() => {
-      syncState = "sinkron tertunda, progres lokal tetap aman";
-      renderAccountView();
-    });
-  }, 800);
-}
-
-/* ---------- Tombol Masuk, tab Akun, dan layar akun ----------
-   Gaya mengikuti token tema Muse yang sama (warna, radius, font),
-   disuntikkan ke header dan navigasi bawah bundle. */
-
-function escHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-const accountIconPaths = [
-  "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
-  "M4 20c1.5-3.2 4.4-4.8 8-4.8s6.5 1.6 8 4.8",
-];
-
-function ensureAuthChrome() {
-  if (!document.getElementById("kotoba-auth-style")) {
-    const style = document.createElement("style");
-    style.id = "kotoba-auth-style";
-    style.textContent =
-      "body.kotoba-account-open nav[aria-label='Navigasi utama'] button:not(#kotoba-account-tab){color:var(--dim2)!important;font-weight:500!important}" +
-      "body.kotoba-account-open nav[aria-label='Navigasi utama'] button:not(#kotoba-account-tab)>span[aria-hidden]{background:transparent!important;opacity:0.75!important}" +
-      "body.kotoba-account-open nav[aria-label='Navigasi utama'] button:not(#kotoba-account-tab):has(>span+span)>span:first-child{display:none!important}";
-    document.head.appendChild(style);
-  }
-  const header = document.querySelector("header");
-  if (header && !document.getElementById("kotoba-auth-button")) {
-    const button = document.createElement("button");
-    button.id = "kotoba-auth-button";
-    button.type = "button";
-    button.addEventListener("click", () => openAccountView());
-    header.appendChild(button);
-  }
-  const navGrid = document.querySelector(
-    'nav[aria-label="Navigasi utama"] > div',
-  );
-  if (navGrid && !document.getElementById("kotoba-account-tab")) {
-    navGrid.style.gridTemplateColumns = "repeat(6, 1fr)";
-    for (const other of navGrid.querySelectorAll("button")) {
-      if (!other.dataset.kotobaBound) {
-        other.dataset.kotobaBound = "1";
-        other.addEventListener("click", () => closeAccountView());
-      }
-    }
-    const tab = document.createElement("button");
-    tab.id = "kotoba-account-tab";
-    tab.type = "button";
-    tab.setAttribute("aria-label", "Akun");
-    tab.innerHTML = `
-      <span aria-hidden="true" data-account-icon style="display:flex;align-items:center;justify-content:center;border-radius:999px;padding:0.125rem 0.75rem;color:var(--accent)">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${accountIconPaths.map((d) => `<path d="${d}"/>`).join("")}</svg>
-      </span>
-      Akun`;
-    tab.addEventListener("click", () => openAccountView());
-    navGrid.appendChild(tab);
-  }
-  renderAuthChrome();
-}
-
-function renderAuthChrome() {
-  const button = document.getElementById("kotoba-auth-button");
-  if (button) {
-    const loggedIn = Boolean(session);
-    const label = loggedIn ? "Akun" : "Masuk";
-    if (button.textContent !== label) button.textContent = label;
-    button.setAttribute(
-      "aria-label",
-      loggedIn
-        ? `Akun ${session.user.email ?? ""}, ketuk untuk membuka profil`
-        : "Masuk dengan email",
-    );
-    button.style.cssText = loggedIn
-      ? "display:flex;height:2.75rem;min-height:2.75rem;flex:none;align-items:center;justify-content:center;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--dim);padding:0 0.65rem;font-size:0.8125rem;font-weight:700"
-      : "display:flex;height:2.75rem;min-height:2.75rem;flex:none;align-items:center;justify-content:center;border-radius:999px;border:1px solid transparent;background:var(--primary-from);color:#ffffff;padding:0 0.65rem;font-size:0.8125rem;font-weight:700;box-shadow:var(--primary-shadow)";
-  }
-  const tab = document.getElementById("kotoba-account-tab");
-  if (tab) {
-    tab.setAttribute("aria-pressed", accountOpen ? "true" : "false");
-    if (accountOpen) tab.setAttribute("aria-current", "page");
-    else tab.removeAttribute("aria-current");
-    tab.style.cssText = `position:relative;display:flex;min-height:3.5rem;flex-direction:column;align-items:center;justify-content:center;gap:0.25rem;padding:0.375rem 0.25rem;font-size:0.6875rem;line-height:1;background:transparent;border:0;color:${accountOpen ? "var(--accent)" : "var(--dim2)"};font-weight:${accountOpen ? "700" : "500"}`;
-    const icon = tab.querySelector("[data-account-icon]");
-    if (icon) {
-      icon.style.background = accountOpen
-        ? "color-mix(in srgb, var(--accent) 18%, transparent)"
-        : "transparent";
-      icon.style.opacity = accountOpen ? "1" : "0.75";
-    }
-  }
-}
-
-function accountOverlay() {
-  let overlay = document.getElementById("kotoba-account-view");
-  if (!overlay) {
-    overlay = document.createElement("section");
-    overlay.id = "kotoba-account-view";
-    overlay.setAttribute("aria-label", "Akun");
-    overlay.style.cssText =
-      "position:fixed;z-index:30;display:none;overflow-y:auto;background:var(--bg);color:var(--text)";
-    document.body.appendChild(overlay);
-  }
-  return overlay;
-}
-
-function positionAccountView() {
-  const overlay = accountOverlay();
-  const header = document.querySelector("header");
-  const nav = document.querySelector('nav[aria-label="Navigasi utama"]');
-  const headerRect = header?.getBoundingClientRect();
-  const navRect = nav?.getBoundingClientRect();
-  const width = Math.min(window.innerWidth, 44 * 16);
-  overlay.style.top = `${headerRect ? headerRect.bottom : 0}px`;
-  overlay.style.bottom = `${navRect ? window.innerHeight - navRect.top : 0}px`;
-  overlay.style.left = `${(window.innerWidth - width) / 2}px`;
-  overlay.style.width = `${width}px`;
-}
-
-function openAccountView() {
-  accountOpen = true;
-  document.body.classList.add("kotoba-account-open");
-  const overlay = accountOverlay();
-  overlay.style.display = "block";
-  positionAccountView();
-  renderAccountView();
-  renderAuthChrome();
-}
-
-function closeAccountView() {
-  if (!accountOpen) return;
-  accountOpen = false;
-  document.body.classList.remove("kotoba-account-open");
-  accountOverlay().style.display = "none";
-  renderAuthChrome();
-}
-
-const inputStyle =
-  "width:100%;min-height:3rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface);color:var(--text);padding:0.625rem 0.85rem;font-size:1rem;box-sizing:border-box";
-const primaryButtonStyle =
-  "width:100%;min-height:3.25rem;border-radius:var(--radius);border:1px solid transparent;background:var(--primary-from);color:#ffffff;padding:0.75rem 1.25rem;font-size:1rem;font-weight:600;box-shadow:var(--primary-shadow)";
-const secondaryButtonStyle =
-  "width:100%;min-height:3.25rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface);color:var(--dim);padding:0.75rem 1.25rem;font-size:1rem;font-weight:600";
-const labelStyle =
-  "display:block;font-size:0.875rem;font-weight:600;margin-top:1rem";
-const linkButtonStyle =
-  "background:transparent;border:0;color:var(--accent);font-size:0.875rem;font-weight:700;padding:0.5rem 0.25rem;min-height:2.75rem";
-
-function renderAccountView() {
-  const overlay = document.getElementById("kotoba-account-view");
-  if (!overlay || !accountOpen) return;
-  positionAccountView();
-  const email = session?.user?.email ?? "";
-  let body = "";
-  if (!supabaseConfigured) {
-    body = `
-      <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
-        <p style="margin:0;font-weight:700">Login email sedang disiapkan</p>
-        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">Progres kamu tetap tersimpan aman di browser ini. Begitu login aktif, progres lokal akan digabung ke akun kamu tanpa hilang.</p>
-      </div>`;
-  } else if (session && accountMode !== "sandi-baru") {
-    body = `
-      <div style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
-        <p style="margin:0;font-size:0.8125rem;color:var(--dim)">Masuk sebagai</p>
-        <p style="margin:0.2rem 0 0;font-size:1.0625rem;font-weight:700;overflow-wrap:anywhere">${escHtml(email)}</p>
-        <p style="margin:0.75rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">Status sinkronisasi: <strong style="color:var(--text)">${escHtml(syncState)}</strong>. Progres hafalan, streak, kata sendiri, dan hasil kuis tersimpan di akun ini dan tetap bisa dipakai offline.</p>
-        <button type="button" data-account-action="sync-now" style="${secondaryButtonStyle};margin-top:1rem">Sinkronkan sekarang</button>
-        <button type="button" data-account-action="sign-out" style="${secondaryButtonStyle};margin-top:0.6rem;color:var(--bad)">Keluar</button>
-      </div>`;
-  } else if (accountMode === "sandi-baru") {
-    body = `
-      <form data-account-form="sandi-baru" style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
-        <p style="margin:0;font-weight:700">Kata sandi baru</p>
-        <label style="${labelStyle}">Kata sandi baru
-          <input name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Minimal 6 karakter" style="${inputStyle};margin-top:0.35rem" />
-        </label>
-        <button type="submit" style="${primaryButtonStyle};margin-top:1.1rem">Simpan kata sandi</button>
-      </form>`;
-  } else if (accountMode === "lupa") {
-    body = `
-      <form data-account-form="lupa" style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
-        <p style="margin:0;font-weight:700">Lupa kata sandi</p>
-        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">Kami kirim tautan untuk membuat kata sandi baru ke email kamu.</p>
-        <label style="${labelStyle}">Email
-          <input name="email" type="email" required autocomplete="email" placeholder="nama@email.com" style="${inputStyle};margin-top:0.35rem" />
-        </label>
-        <button type="submit" style="${primaryButtonStyle};margin-top:1.1rem">Kirim tautan</button>
-        <button type="button" data-account-action="mode-masuk" style="${linkButtonStyle}">Kembali masuk</button>
-      </form>`;
-  } else {
-    const daftar = accountMode === "daftar";
-    body = `
-      <div style="display:flex;gap:0.25rem;border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:0.25rem;margin-top:0.75rem" role="tablist" aria-label="Masuk atau daftar">
-        <button type="button" role="tab" aria-selected="${!daftar}" data-account-action="mode-masuk" style="flex:1;min-height:2.75rem;border:0;border-radius:calc(var(--radius) - 4px);font-weight:700;font-size:0.875rem;background:${daftar ? "transparent" : "var(--primary-from)"};color:${daftar ? "var(--dim)" : "#ffffff"}">Masuk</button>
-        <button type="button" role="tab" aria-selected="${daftar}" data-account-action="mode-daftar" style="flex:1;min-height:2.75rem;border:0;border-radius:calc(var(--radius) - 4px);font-weight:700;font-size:0.875rem;background:${daftar ? "var(--primary-from)" : "transparent"};color:${daftar ? "#ffffff" : "var(--dim)"}">Daftar</button>
-      </div>
-      <form data-account-form="${daftar ? "daftar" : "masuk"}" style="border:1px solid var(--border);background:var(--surface);border-radius:var(--radius);padding:1rem;margin-top:0.75rem;box-shadow:var(--panel-shadow)">
-        <p style="margin:0;font-weight:700">${daftar ? "Buat akun" : "Masuk dengan email"}</p>
-        <p style="margin:0.35rem 0 0;font-size:0.875rem;line-height:1.6;color:var(--dim)">${daftar ? "Daftar langsung masuk, tanpa konfirmasi email. Progres di browser ini akan digabung ke akun kamu." : "Progres kamu akan tersinkron antarperangkat dan tetap aman di browser ini."}</p>
-        <label style="${labelStyle}">Email
-          <input name="email" type="email" required autocomplete="email" placeholder="nama@email.com" style="${inputStyle};margin-top:0.35rem" />
-        </label>
-        <label style="${labelStyle}">Kata sandi
-          <input name="password" type="password" required minlength="6" autocomplete="${daftar ? "new-password" : "current-password"}" placeholder="Minimal 6 karakter" style="${inputStyle};margin-top:0.35rem" />
-        </label>
-        <button type="submit" style="${primaryButtonStyle};margin-top:1.1rem">${daftar ? "Daftar" : "Masuk"}</button>
-        ${daftar ? "" : `<button type="button" data-account-action="mode-lupa" style="${linkButtonStyle}">Lupa kata sandi?</button>`}
-      </form>`;
-  }
-  overlay.innerHTML = `
-    <div style="padding:0.5rem ${window.innerWidth >= 640 ? "1.5rem" : "1rem"} 1.5rem">
-      <h2 style="font-size:1.375rem;margin:0.5rem 0 0">Akun</h2>
-      ${accountNotice ? `<p role="status" style="margin:0.75rem 0 0;font-size:0.875rem;font-weight:600;line-height:1.6;color:var(--good)">${escHtml(accountNotice)}</p>` : ""}
-      ${accountError ? `<p role="alert" style="margin:0.75rem 0 0;font-size:0.875rem;font-weight:600;line-height:1.6;color:var(--bad)">${escHtml(accountError)}</p>` : ""}
-      ${body}
-    </div>`;
-  bindAccountView(overlay);
-}
-
-function bindAccountView(overlay) {
-  for (const button of overlay.querySelectorAll("[data-account-action]")) {
-    button.addEventListener("click", async () => {
-      const action = button.dataset.accountAction;
-      accountError = "";
-      if (action === "mode-masuk") accountMode = "masuk";
-      if (action === "mode-daftar") accountMode = "daftar";
-      if (action === "mode-lupa") accountMode = "lupa";
-      if (action === "sync-now") {
-        button.disabled = true;
-        await pullMergePush();
-        accountNotice = "Progres sudah disinkronkan.";
-        window.location.reload();
-        return;
-      }
-      if (action === "sign-out") {
-        await signOut();
-        accountMode = "masuk";
-        accountNotice = "Kamu sudah keluar. Progres lokal di browser ini tetap ada.";
-      }
-      renderAccountView();
-      renderAuthChrome();
-    });
-  }
-  const form = overlay.querySelector("[data-account-form]");
-  if (form) {
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const data = new FormData(form);
-      const email = String(data.get("email") ?? "").trim();
-      const password = String(data.get("password") ?? "");
-      const submit = form.querySelector('button[type="submit"]');
-      if (submit) submit.disabled = true;
-      accountError = "";
-      accountNotice = "";
-      try {
-        if (form.dataset.accountForm === "daftar") {
-          /* Sesi langsung aktif setelah daftar, muat ulang supaya
-             tampilan memakai progres akun yang baru digabung. */
-          await signUp(email, password);
-          window.location.reload();
-        } else if (form.dataset.accountForm === "masuk") {
-          await signIn(email, password);
-          window.location.reload();
-        } else if (form.dataset.accountForm === "lupa") {
-          await requestPasswordReset(email);
-          accountMode = "masuk";
-          accountNotice =
-            "Kalau emailnya terdaftar, tautan kata sandi baru sudah dikirim. Periksa kotak masuk ya.";
-          renderAccountView();
-        } else if (form.dataset.accountForm === "sandi-baru") {
-          await updatePassword(password);
-          pendingRecovery = false;
-          accountMode = "masuk";
-          accountNotice = "Kata sandi berhasil diganti. Kamu sudah masuk.";
-          await pullMergePush();
-          window.location.reload();
-        }
-      } catch (error) {
-        accountError =
-          error instanceof Error ? error.message : friendlyAuthError(error);
-        renderAccountView();
-      } finally {
-        if (submit) submit.disabled = false;
-      }
-    });
-  }
-}
-
-window.addEventListener("resize", () => {
-  if (accountOpen) positionAccountView();
-});
-window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") closeAccountView();
-});
-
 /* ---------- Mulai ---------- */
 
 async function boot() {
-  consumeAuthCallback();
-  // Muat kosakata dan gabung progres akun dulu (dengan batas waktu)
-  // supaya tampilan pertama sudah memakai progres terbaru.
-  const jobs = [loadVocab().catch(() => [])];
-  if (supabaseConfigured && session && !pendingRecovery) {
-    jobs.push(pullMergePush());
-  }
+  // Muat kosakata dulu (dengan batas waktu) supaya tampilan pertama
+  // sudah siap; bundle lalu menyinkronkan akun bila sudah masuk.
   await Promise.race([
-    Promise.all(jobs),
+    loadVocab().catch(() => []),
     new Promise((resolve) => window.setTimeout(resolve, 3500)),
   ]);
   const bundle = document.createElement("script");
   bundle.type = "module";
-  bundle.src = "./bundle.js?v=2";
+  bundle.src = "./bundle.js?v=6";
   document.body.appendChild(bundle);
-
-  const observer = new MutationObserver(() => ensureAuthChrome());
-  observer.observe(document.body, { childList: true, subtree: true });
-  ensureAuthChrome();
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
