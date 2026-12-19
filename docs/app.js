@@ -171,7 +171,7 @@ function gradeEntry(prev, grade, now = Date.now()) {
       lastResult: "salah",
     };
   } else {
-    const box = clampBox(boxBefore + (grade === "hafal" ? 2 : 1));
+    const box = clampBox(boxBefore + 2);
     next = {
       ...base,
       box,
@@ -1092,6 +1092,9 @@ const actions = {
   },
 
   async markCard(args) {
+    if (args.status !== "belum" && args.status !== "hafal") {
+      throw new Error("Pilihan penilaian hanya belum hafal atau sudah hafal.");
+    }
     const index = snapshot.progress.findIndex(
       (entry) => entry.wordId === args.wordId,
     );
@@ -1623,7 +1626,7 @@ async function boot() {
   ]);
   const bundle = document.createElement("script");
   bundle.type = "module";
-  bundle.src = "./bundle.js?v=7";
+  bundle.src = "./bundle.js?v=8";
   document.body.appendChild(bundle);
 
   if ("serviceWorker" in navigator) {

@@ -9,7 +9,6 @@ Progres memakai Leitner box 0 sampai 6 dengan interval jatuh tempo
 0, 1, 2, 4, 8, 16, dan 30 hari:
 
 - Belum hafal turun 1 box dan jatuh tempo sekarang.
-- Ragu naik 1 box.
 - Hafal naik 2 box.
 - Kata benar-benar hafal hanya bila box minimal 5.
 
@@ -48,7 +47,7 @@ Target harian bisa diubah dari tab **Progres**.
 
 Di desktop ada shortcut keyboard: **Spasi** bolak-balik kartu,
 **panah kanan/kiri** kartu berikutnya/sebelumnya, **1** belum hafal,
-**2** masih ragu, **3** sudah hafal, **R** dengarkan, **D** detail.
+**2** sudah hafal, **R** dengarkan, **D** detail.
 Di kuis, **1 sampai 4** memilih jawaban dan **Enter** lanjut.
 Shortcut tidak jalan saat mengetik di form login atau pencarian.
 
