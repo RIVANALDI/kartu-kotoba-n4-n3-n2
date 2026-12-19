@@ -1626,7 +1626,7 @@ async function boot() {
   ]);
   const bundle = document.createElement("script");
   bundle.type = "module";
-  bundle.src = "./bundle.js?v=9";
+  bundle.src = "./bundle.js?v=10";
   document.body.appendChild(bundle);
 
   if ("serviceWorker" in navigator) {
