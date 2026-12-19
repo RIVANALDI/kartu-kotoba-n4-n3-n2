@@ -1623,7 +1623,7 @@ async function boot() {
   ]);
   const bundle = document.createElement("script");
   bundle.type = "module";
-  bundle.src = "./bundle.js?v=6";
+  bundle.src = "./bundle.js?v=7";
   document.body.appendChild(bundle);
 
   if ("serviceWorker" in navigator) {
